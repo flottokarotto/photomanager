@@ -342,7 +342,7 @@ def build_parser() -> argparse.ArgumentParser:
         "-n",
         "--dry-run",
         action="store_true",
-        help="Simulate only — no files will be copied, moved, deleted, or written.",
+        help="Simulate only - no files will be copied, moved, deleted, or written.",
     )
     parser.add_argument(
         "--report",
