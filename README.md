@@ -148,7 +148,16 @@ photomanager "D:\Sorted" --quarantine-only --mode move --dry-run
 photomanager "D:\Sorted" --quarantine-only --mode move
 ```
 
-### 9. Read source paths from a text file (`--sources-file`)
+### 9. Separate photos with people into a parallel `people/YYYY/MM/` folder
+```powershell
+# During sorting (non-people photos like cars/landscapes stay in images/YYYY/MM/)
+photomanager "D:\Import" -o "D:\Sorted" --mode move --split-people
+
+# Or on an already sorted folder in place
+photomanager "D:\Sorted" --split-people-only --mode move --remove-empty-dirs
+```
+
+### 10. Read source paths from a text file (`--sources-file`)
 Example `sources.txt`:
 ```text
 # Blank lines, # comments, and surrounding quotes are supported
@@ -192,6 +201,12 @@ photomanager --sources-file sources.txt -o "D:\Sorted" --mode move --detect-simi
 | `--meme-action` | `quarantine`, `report`, or `skip` | `quarantine` |
 | `--clip-model` | Custom OpenCLIP model (`Name:Pretrained`) | `MobileCLIP-S1:datacompdr` |
 | `--quarantine-report` | Custom path for quarantine JSON report | `<dest>/quarantine_report.json` |
+| `--split-people` | Move photos containing people into `<dest>/<people-dir>/YYYY/MM/` | `off` |
+| `--split-people-only` | Split photos with people in an already sorted folder in place | `off` |
+| `--people-backend` | `auto` (torchvision SSDLite320), `detector`, or `clip` | `auto` |
+| `--people-threshold` | Person detection confidence threshold (`0.0–1.0`) | `0.50` |
+| `--people-dir` | Target folder name for photos with people | `people` |
+| `--people-report` | Custom path for people detection JSON report | `<dest>/people_report.json` |
 | `--include-ext` / `--exclude-ext` | Comma-separated extension whitelist / blacklist | *(all media)* |
 | `--skip-live-photos` / `--no-skip-live-photos` | Skip Apple/iOS Live Photo motion clips (`*.heic.qt`, companion `.mov`/`.qt`) | `on` |
 | `--follow-symlinks` | Follow symbolic links (with cycle protection) | `off` |

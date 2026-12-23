@@ -51,22 +51,28 @@ def resolve_structure_template(structure: str) -> str:
     return STRUCTURE_PRESETS.get(structure, structure)
 
 
-def render_target_dir(dest: Path, media: MediaFile, structure: str) -> Path:
+def render_target_dir(
+    dest: Path,
+    media: MediaFile,
+    structure: str,
+    type_override: str | None = None,
+) -> Path:
     """Erzeugt den Ziel-Unterordner basierend auf Struktur-Preset oder Template."""
     template = resolve_structure_template(structure)
     ext_clean = media.source_path.suffix.lstrip(".").lower() or "noext"
     camera_clean = sanitize_component(media.camera, fallback="Unknown_Camera") if media.camera else "Unknown_Camera"
+    safe_type = sanitize_component(type_override, fallback=media.media_type.value) if type_override else media.media_type.value
 
     if media.taken_at is None:
-        if "{type}" in template:
-            return dest / media.media_type.value / "Unknown_Date"
+        if type_override or "{type}" in template:
+            return dest / safe_type / "Unknown_Date"
         return dest / "Unknown_Date"
 
     tokens = {
         "year": f"{media.taken_at.year:04d}",
         "month": f"{media.taken_at.month:02d}",
         "day": f"{media.taken_at.day:02d}",
-        "type": media.media_type.value,
+        "type": safe_type,
         "camera": camera_clean,
         "ext": sanitize_component(ext_clean, fallback="noext"),
     }
@@ -82,7 +88,7 @@ def render_target_dir(dest: Path, media: MediaFile, structure: str) -> Path:
         for part in re.split(r"[/\\]+", rendered)
         if part and part not in (".", "..")
     ]
-    result = dest
+    result = dest / safe_type if (type_override and "{type}" not in template) else dest
     for part in parts:
         result = result / part
     return result

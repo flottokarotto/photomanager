@@ -449,6 +449,26 @@
           <label class="inline"><input type="checkbox" class="meme-cat" value="stickers" checked> stickers</label>
           <label class="inline"><input type="checkbox" class="meme-cat" value="documents"> documents / QR</label>
         </div>
+
+        <hr style="border:none; border-top:1px solid var(--border); margin:14px 0;">
+        <div class="row" style="gap: 14px; margin-bottom: 8px;">
+          <label class="inline"><input type="checkbox" id="opt-split-people"> Move photos with people to <code>people/YYYY/MM/</code></label>
+          <label class="inline"><input type="checkbox" id="opt-split-people-only"> Split-people-only (in-place)</label>
+        </div>
+        <div class="grid-2">
+          <div>
+            <label>People Threshold: <strong id="people-thr-val">0.50</strong></label>
+            <input type="range" id="opt-people-thr" min="0.20" max="0.90" step="0.05" value="0.50">
+          </div>
+          <div>
+            <label for="opt-people-backend">People Backend</label>
+            <select id="opt-people-backend">
+              <option value="auto">auto (SSDLite320)</option>
+              <option value="detector">detector</option>
+              <option value="clip">clip</option>
+            </select>
+          </div>
+        </div>
       </div>
     </div>
 
@@ -620,6 +640,7 @@ document.querySelectorAll("nav.tabs button").forEach((btn) => {
 // Sliders
 $("opt-sim-thr").addEventListener("input", (e) => $("sim-thr-val").textContent = e.target.value);
 $("opt-meme-thr").addEventListener("input", (e) => $("meme-thr-val").textContent = Number(e.target.value).toFixed(2));
+$("opt-people-thr").addEventListener("input", (e) => $("people-thr-val").textContent = Number(e.target.value).toFixed(2));
 
 // Sources management
 function renderSources() {
@@ -702,6 +723,10 @@ async function startJob(dryRun) {
     meme_backend: $("opt-meme-backend").value,
     meme_action: $("opt-meme-action").value,
     meme_categories: cats,
+    split_people: $("opt-split-people").checked,
+    split_people_only: $("opt-split-people-only").checked,
+    people_threshold: Number($("opt-people-thr").value),
+    people_backend: $("opt-people-backend").value,
     dry_run: dryRun,
     write_report: !dryRun,
   };
@@ -756,6 +781,7 @@ async function pollJob() {
         ["Collisions", c.collisions_resolved],
         ["Similar Groups", c.similar_groups],
         ["Memes Flagged", c.memes_detected],
+        ["People Photos", c.people_transferred],
         ["Empty Dirs", c.empty_dirs_removed],
         ["Errors", c.errors],
       ];

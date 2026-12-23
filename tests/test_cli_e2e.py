@@ -620,6 +620,72 @@ class TestCLIEndToEnd(unittest.TestCase):
         self.assertIn("[ERROR]", text)
         self.assertIn("IMG_001.jpg", text)
 
+    def test_split_people_only_inplace_and_report(self) -> None:
+        import os
+        from unittest.mock import patch
+        from photomanager.models import PeopleResult, SortConfig, TransferMode
+        from photomanager.pipeline import run_pipeline
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            dest = root / "sorted"
+            may_dir = dest / "images" / "2023" / "05"
+            jun_dir = dest / "images" / "2023" / "06"
+            vid_dir = dest / "videos" / "2023" / "05"
+            q_dir = dest / "_quarantine" / "memes"
+            for d in (may_dir, jun_dir, vid_dir, q_dir):
+                d.mkdir(parents=True)
+
+            person_img = may_dir / "friend.jpg"
+            car_img = jun_dir / "car.jpg"
+            vid_file = vid_dir / "clip.mp4"
+            q_img = q_dir / "meme.jpg"
+
+            _create_image(person_img, seed=10, size=(240, 180), dt_str="2023:05:10 10:00:00")
+            _create_image(car_img, seed=20, size=(240, 180), dt_str="2023:06:12 11:00:00")
+            vid_file.write_bytes(b"video-bytes")
+            _create_image(q_img, seed=30, size=(240, 180))
+
+            def fake_detect(files, **_kwargs):
+                flagged = {}
+                for mf in files:
+                    if mf.source_path.name == "friend.jpg":
+                        key = os.path.normcase(os.path.realpath(mf.source_path))
+                        flagged[key] = PeopleResult(
+                            path=mf.source_path,
+                            confidence=0.94,
+                            person_count=1,
+                            max_box_area=0.35,
+                            backend="mock",
+                        )
+                return flagged, "mock"
+
+            cfg = SortConfig(
+                sources=[dest],
+                dest=dest,
+                mode=TransferMode.MOVE,
+                structure="type/YYYY/MM",
+                metadata_backend="builtin",
+                split_people=True,
+                split_people_only=True,
+                remove_empty_dirs=True,
+                no_progress=True,
+                quiet=True,
+            )
+            with patch("photomanager.pipeline.detect_people", side_effect=fake_detect):
+                summary = run_pipeline(cfg)
+
+            self.assertEqual(summary.people_detected, 1)
+            self.assertEqual(summary.people_transferred, 1)
+            self.assertEqual(summary.errors, 0)
+            self.assertFalse(person_img.exists())
+            self.assertTrue((dest / "people" / "2023" / "05" / "friend.jpg").exists())
+            self.assertTrue(car_img.exists())
+            self.assertTrue(vid_file.exists())
+            self.assertTrue(q_img.exists())
+            self.assertFalse(may_dir.exists())  # empty after move
+            self.assertTrue((dest / "people_report.json").exists())
+
 
 if __name__ == "__main__":
     unittest.main()

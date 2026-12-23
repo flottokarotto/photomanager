@@ -17,6 +17,13 @@ from pathlib import Path
 
 from PIL import Image, ImageOps
 
+try:  # Optional HEIC/HEIF support
+    import pillow_heif  # type: ignore[import-not-found]
+
+    pillow_heif.register_heif_opener()
+except ImportError:
+    pass
+
 from photomanager.models import MediaFile, MediaType, MemeResult
 
 try:

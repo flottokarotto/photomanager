@@ -19,6 +19,13 @@ from urllib.parse import parse_qs, urlparse
 
 from PIL import Image, ImageOps
 
+try:  # Optional HEIC/HEIF thumbnail support
+    import pillow_heif  # type: ignore[import-not-found]
+
+    pillow_heif.register_heif_opener()
+except ImportError:
+    pass
+
 from photomanager import __version__
 from photomanager.cli import load_sources_from_file
 from photomanager.memes import DEFAULT_MEME_CATEGORIES, VALID_MEME_CATEGORIES, _clip_available
@@ -278,9 +285,10 @@ def _build_config_from_payload(payload: dict[str, Any]) -> SortConfig:
         raise ValueError("Please add at least one source directory.")
 
     quarantine_only = bool(payload.get("quarantine_only", False))
+    split_people_only = bool(payload.get("split_people_only", False))
     dest_raw = str(payload.get("dest") or "").strip()
     if not dest_raw:
-        if quarantine_only:
+        if quarantine_only or split_people_only:
             dest = sources[0]
         else:
             raise ValueError("Please select a destination directory.")
@@ -325,6 +333,11 @@ def _build_config_from_payload(payload: dict[str, Any]) -> SortConfig:
         meme_threshold=threshold_meme,
         meme_categories=cats,
         meme_action=SimilarAction(str(payload.get("meme_action", "quarantine"))),
+        split_people=bool(payload.get("split_people", False)) or split_people_only,
+        split_people_only=split_people_only,
+        people_backend=str(payload.get("people_backend", "auto")),
+        people_threshold=max(0.0, min(1.0, float(payload.get("people_threshold", 0.50)))),
+        people_dir=str(payload.get("people_dir") or "people").strip() or "people",
         skip_live_photos=bool(payload.get("skip_live_photos", True)),
         remove_empty_dirs=bool(payload.get("remove_empty_dirs", False)),
         dry_run=bool(payload.get("dry_run", False)),

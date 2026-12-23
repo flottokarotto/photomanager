@@ -272,6 +272,42 @@ def build_parser() -> argparse.ArgumentParser:
         help="Optional path for the meme quarantine JSON report.",
     )
     parser.add_argument(
+        "--split-people",
+        action="store_true",
+        help="Move photos containing people into a parallel <dest>/<people-dir>/YYYY/MM/ structure.",
+    )
+    parser.add_argument(
+        "--split-people-only",
+        action="store_true",
+        help=(
+            "Scan an already sorted folder and move photos with people into <dest>/<people-dir>/YYYY/MM/ "
+            "(implies --split-people; skips videos, _quarantine, and _similar)."
+        ),
+    )
+    parser.add_argument(
+        "--people-backend",
+        choices=["auto", "detector", "clip"],
+        default="auto",
+        help="People detection backend: auto (default: torchvision SSDLite320), detector, or clip.",
+    )
+    parser.add_argument(
+        "--people-threshold",
+        type=_validate_probability,
+        default=0.50,
+        help="Confidence threshold for person detection (0.0-1.0, default: 0.50).",
+    )
+    parser.add_argument(
+        "--people-dir",
+        default="people",
+        help="Target folder name for photos with people (default: people).",
+    )
+    parser.add_argument(
+        "--people-report",
+        type=Path,
+        default=None,
+        help="Optional path for the people detection JSON report.",
+    )
+    parser.add_argument(
         "--include-ext",
         default=None,
         help="Comma-separated whitelist of file extensions (e.g. 'jpg,png,mp4').",
@@ -417,6 +453,11 @@ def _print_summary(summary: RunSummary, config: SortConfig) -> None:
             f"Memes/Non-photos:   {summary.memes_detected} "
             f"(quarantined: {summary.memes_quarantined}, skipped: {summary.memes_skipped})"
         )
+    if config.split_people:
+        print(
+            f"Photos with people: {summary.people_detected} "
+            f"(transferred: {summary.people_transferred})"
+        )
     if config.remove_empty_dirs:
         print(f"Empty directories:  {summary.empty_dirs_removed}")
     print(f"Errors:             {summary.errors}")
@@ -424,7 +465,8 @@ def _print_summary(summary: RunSummary, config: SortConfig) -> None:
         f"Backends:           Dedup={summary.dedup_backend_used} | "
         f"Metadata={summary.metadata_backend_used} | "
         f"Similarity={summary.similar_backend_used} | "
-        f"Memes={summary.meme_backend_used}"
+        f"Memes={summary.meme_backend_used} | "
+        f"People={summary.people_backend_used}"
     )
 
 
@@ -455,10 +497,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         parser.error("At least one source directory (positional or via --sources-file) is required.")
 
     if args.dest is None:
-        if args.quarantine_only:
+        if args.quarantine_only or args.split_people_only:
             args.dest = all_sources[0]
         else:
-            parser.error("Argument -o/--dest is required (except with --quarantine-only).")
+            parser.error("Argument -o/--dest is required (except with --quarantine-only or --split-people-only).")
 
     try:
         meme_cats = _parse_meme_categories(args.meme_categories)
@@ -494,6 +536,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         meme_action=SimilarAction(args.meme_action),
         clip_model=args.clip_model,
         quarantine_report_path=args.quarantine_report,
+        split_people=(args.split_people or args.split_people_only),
+        split_people_only=args.split_people_only,
+        people_backend=args.people_backend,
+        people_threshold=args.people_threshold,
+        people_dir=args.people_dir,
+        people_report_path=args.people_report,
         include_ext=_parse_ext_list(args.include_ext),
         exclude_ext=_parse_ext_list(args.exclude_ext),
         skip_live_photos=args.skip_live_photos,

@@ -92,6 +92,26 @@ class MemeResult:
 
 
 @dataclass
+class PeopleResult:
+    path: Path
+    confidence: float
+    person_count: int
+    max_box_area: float
+    backend: str
+    dest_path: Path | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "path": str(self.path),
+            "dest_path": str(self.dest_path) if self.dest_path else None,
+            "confidence": self.confidence,
+            "person_count": self.person_count,
+            "max_box_area": self.max_box_area,
+            "backend": self.backend,
+        }
+
+
+@dataclass
 class SimilarGroup:
     group_id: int
     keeper: Path
@@ -121,6 +141,7 @@ class PlanItem:
     collision_renamed: bool = False
     duplicate_of: Path | None = None
     similar_group_id: int | None = None
+    is_people: bool = False
     error: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
@@ -139,6 +160,7 @@ class PlanItem:
             "collision_renamed": self.collision_renamed,
             "duplicate_of": str(self.duplicate_of) if self.duplicate_of else None,
             "similar_group_id": self.similar_group_id,
+            "is_people": self.is_people,
             "error": self.error,
         }
 
@@ -172,6 +194,12 @@ class SortConfig:
     meme_action: SimilarAction = SimilarAction.QUARANTINE
     clip_model: str | None = None
     quarantine_report_path: Path | None = None
+    split_people: bool = False
+    split_people_only: bool = False
+    people_backend: str = "auto"
+    people_threshold: float = 0.50
+    people_dir: str = "people"
+    people_report_path: Path | None = None
     include_ext: set[str] | None = None
     exclude_ext: set[str] | None = None
     skip_live_photos: bool = True
@@ -202,6 +230,8 @@ class RunSummary:
     memes_detected: int = 0
     memes_quarantined: int = 0
     memes_skipped: int = 0
+    people_detected: int = 0
+    people_transferred: int = 0
     transferred: int = 0
     errors: int = 0
     dry_run: bool = False
@@ -209,9 +239,11 @@ class RunSummary:
     metadata_backend_used: str = "none"
     similar_backend_used: str = "none"
     meme_backend_used: str = "none"
+    people_backend_used: str = "none"
     items: list[PlanItem] = field(default_factory=list)
     similar_group_list: list[SimilarGroup] = field(default_factory=list)
     meme_results: list[MemeResult] = field(default_factory=list)
+    people_results: list[PeopleResult] = field(default_factory=list)
     removed_empty_dirs: list[Path] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
@@ -222,6 +254,7 @@ class RunSummary:
                 "metadata": self.metadata_backend_used,
                 "similar": self.similar_backend_used,
                 "memes": self.meme_backend_used,
+                "people": self.people_backend_used,
             },
             "counts": {
                 "scanned_total": self.scanned_total,
@@ -239,11 +272,14 @@ class RunSummary:
                 "memes_detected": self.memes_detected,
                 "memes_quarantined": self.memes_quarantined,
                 "memes_skipped": self.memes_skipped,
+                "people_detected": self.people_detected,
+                "people_transferred": self.people_transferred,
                 "transferred": self.transferred,
                 "errors": self.errors,
             },
             "similar_groups": [g.to_dict() for g in self.similar_group_list],
             "meme_results": [r.to_dict() for r in self.meme_results],
+            "people_results": [r.to_dict() for r in self.people_results],
             "removed_empty_dirs": [str(p) for p in self.removed_empty_dirs],
             "items": [i.to_dict() for i in self.items],
         }

@@ -17,7 +17,7 @@ dependencies = [
 progress = ["tqdm>=4.60"]
 heif = ["pillow-heif>=0.16"]
 fast = ["numpy>=1.24"]
-ai = ["open-clip-torch>=2.24", "torch>=2.0"]
+ai = ["open-clip-torch>=2.24", "torch>=2.0", "torchvision>=0.17"]
 
 [project.scripts]
 photomanager = "photomanager.cli:main"

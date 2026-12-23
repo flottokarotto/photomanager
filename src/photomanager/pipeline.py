@@ -17,12 +17,14 @@ from photomanager.models import (
     DuplicateAction,
     MediaType,
     MemeResult,
+    PeopleResult,
     PlanItem,
     RunSummary,
     SimilarAction,
     SortConfig,
     TransferMode,
 )
+from photomanager.people import detect_people
 from photomanager.organizer import (
     CollisionRegistry,
     build_filename,
@@ -335,6 +337,216 @@ def _run_quarantine_only(
     return summary
 
 
+def _run_split_people_only(
+    config: SortConfig,
+    summary: RunSummary,
+    show_progress: bool,
+    on_progress: ProgressCallback | None = None,
+    cancel_event: threading.Event | None = None,
+) -> RunSummary:
+    """Move photos containing people from an already sorted folder into `<dest>/<people_dir>/YYYY/MM/`."""
+    _check_cancel(cancel_event)
+    if on_progress:
+        on_progress("scan", 0, 0, "Scanning sorted photos...")
+    excluded_names = {
+        "_quarantine",
+        "_similar",
+        "_duplicates",
+        "_similar_review",
+        "videos",
+        config.people_dir.strip().lower(),
+    }
+    scanned, ignored_count = scan_sources(
+        sources=config.sources,
+        dest=config.dest,
+        include_ext=config.include_ext,
+        exclude_ext=config.exclude_ext,
+        follow_symlinks=config.follow_symlinks,
+        exclude_dest=False,
+        exclude_dir_names=excluded_names,
+        skip_live_photos=config.skip_live_photos,
+    )
+    summary.scanned_total = len(scanned)
+    summary.ignored_files = ignored_count
+    summary.images_found = sum(1 for m in scanned if m.media_type == MediaType.IMAGE)
+    summary.videos_found = sum(1 for m in scanned if m.media_type == MediaType.VIDEO)
+
+    images = [m for m in scanned if m.media_type == MediaType.IMAGE]
+    if not images:
+        if on_progress:
+            on_progress("done", 0, 0, "No images found.")
+        return summary
+
+    prog = _StageProgress("metadata", len(images), "Metadata", show_progress, on_progress, cancel_event)
+    try:
+        meta_used = extract_metadata_batch(
+            files=images,
+            backend=config.metadata_backend,
+            exiftool_path=config.exiftool_path,
+            date_fallback=config.date_fallback,
+            progress=(lambda n, d: prog.update(n, d)),
+        )
+    finally:
+        prog.close()
+    summary.metadata_backend_used = meta_used
+
+    _check_cancel(cancel_event)
+    prog = _StageProgress("people", len(images), "People check", show_progress, on_progress, cancel_event)
+    try:
+        people_flagged, people_used = detect_people(
+            files=images,
+            backend=config.people_backend,
+            threshold=config.people_threshold,
+            clip_model=config.clip_model,
+            progress=(lambda n, d: prog.update(n, d)),
+        )
+    finally:
+        prog.close()
+    summary.people_backend_used = people_used
+    summary.people_detected = len(people_flagged)
+
+    registry = CollisionRegistry()
+    planned_transfers: list[tuple[PlanItem, PeopleResult]] = []
+
+    for media in images:
+        res = people_flagged.get(_norm_key(media.source_path))
+        if res is None:
+            continue
+        summary.people_results.append(res)
+        try:
+            filename = build_filename(
+                media,
+                rename_pattern=None,
+                lowercase_ext=config.lowercase_ext,
+            )
+            target_dir = render_target_dir(
+                config.dest,
+                media,
+                config.structure,
+                type_override=config.people_dir,
+            )
+            desired_path = target_dir / filename
+            final_path, was_renamed, dup_of = registry.resolve_target(
+                media=media,
+                desired_path=desired_path,
+                style=config.collision_style,
+            )
+        except Exception as exc:
+            summary.items.append(
+                PlanItem(
+                    media=media,
+                    action=ActionType.ERROR,
+                    is_people=True,
+                    error=f"Failed to compute people destination path: {exc}",
+                )
+            )
+            summary.errors += 1
+            continue
+
+        if dup_of is not None or final_path is None:
+            summary.items.append(
+                PlanItem(
+                    media=media,
+                    action=ActionType.SKIP_DUPLICATE,
+                    duplicate_of=dup_of,
+                    is_people=True,
+                )
+            )
+            summary.exact_duplicates += 1
+            continue
+
+        item = PlanItem(
+            media=media,
+            action=_mode_to_action(config.mode),
+            dest_path=final_path,
+            collision_renamed=was_renamed,
+            is_people=True,
+        )
+        planned_transfers.append((item, res))
+        summary.items.append(item)
+
+    if config.dry_run:
+        for item, res in planned_transfers:
+            res.dest_path = item.dest_path
+            if item.collision_renamed:
+                summary.collisions_resolved += 1
+            summary.people_transferred += 1
+            summary.transferred += 1
+    else:
+        prog = _StageProgress(
+            "transfer", len(planned_transfers), "Moving people", show_progress, on_progress, cancel_event
+        )
+        try:
+            for item, res in planned_transfers:
+                _check_cancel(cancel_event)
+                assert item.dest_path is not None
+                try:
+                    final_path, was_renamed, dup_of = transfer_file(
+                        src=item.media.source_path,
+                        dest=item.dest_path,
+                        mode=config.mode,
+                        registry=registry,
+                        media=item.media,
+                        style=config.collision_style,
+                    )
+                    if dup_of is not None or final_path is None:
+                        item.action = ActionType.SKIP_DUPLICATE
+                        item.dest_path = None
+                        item.duplicate_of = dup_of
+                        summary.exact_duplicates += 1
+                    else:
+                        item.dest_path = final_path
+                        res.dest_path = final_path
+                        item.collision_renamed = item.collision_renamed or was_renamed
+                        if item.collision_renamed:
+                            summary.collisions_resolved += 1
+                        summary.people_transferred += 1
+                        summary.transferred += 1
+                except Exception as exc:
+                    item.action = ActionType.ERROR
+                    item.error = f"Transfer error: {exc}"
+                    summary.errors += 1
+                finally:
+                    prog.update(1)
+        finally:
+            prog.close()
+
+        if config.people_report_path or summary.people_results:
+            p_path = config.people_report_path or (config.dest / "people_report.json")
+            _write_json(
+                p_path,
+                {
+                    "backend": summary.people_backend_used,
+                    "threshold": config.people_threshold,
+                    "people_dir": config.people_dir,
+                    "detected_count": summary.people_detected,
+                    "results": [r.to_dict() for r in summary.people_results],
+                },
+            )
+
+    if config.remove_empty_dirs:
+        planned_removed = (
+            _collect_planned_removed_files(summary, config.mode) if config.dry_run else None
+        )
+        removed_dirs = remove_empty_directories(
+            roots=config.sources,
+            dest=config.dest,
+            exclude_dest=False,
+            excluded_dir_names=excluded_names,
+            dry_run=config.dry_run,
+            planned_removed_files=planned_removed,
+        )
+        summary.removed_empty_dirs = removed_dirs
+        summary.empty_dirs_removed = len(removed_dirs)
+
+    if config.report_path is not None:
+        _write_json(config.report_path, summary.to_dict())
+
+    if on_progress:
+        on_progress("done", summary.people_transferred, summary.scanned_total, "Completed.")
+    return summary
+
+
 def run_pipeline(
     config: SortConfig,
     on_progress: ProgressCallback | None = None,
@@ -346,6 +558,10 @@ def run_pipeline(
 
     if config.quarantine_only:
         return _run_quarantine_only(
+            config, summary, show_progress, on_progress=on_progress, cancel_event=cancel_event
+        )
+    if config.split_people_only:
+        return _run_split_people_only(
             config, summary, show_progress, on_progress=on_progress, cancel_event=cancel_event
         )
 
@@ -482,6 +698,42 @@ def run_pipeline(
                 if not member.get("is_keeper"):
                     non_keeper_map[_norm_key(Path(member["path"]))] = group.group_id
 
+    # 5. Optionale Personenerkennung (nur auf verbleibenden regulären Fotos)
+    people_flagged: dict[str, PeopleResult] = {}
+    if config.split_people:
+        _check_cancel(cancel_event)
+        people_candidates = [
+            m
+            for m in unique_files
+            if m.media_type == MediaType.IMAGE
+            and not (
+                config.quarantine_memes
+                and config.meme_action != SimilarAction.REPORT
+                and _norm_key(m.source_path) in meme_flagged
+            )
+            and not (
+                config.detect_similar
+                and config.similar_action != SimilarAction.REPORT
+                and _norm_key(m.source_path) in non_keeper_map
+            )
+        ]
+        prog = _StageProgress(
+            "people", len(people_candidates), "People check", show_progress, on_progress, cancel_event
+        )
+        try:
+            people_flagged, people_used = detect_people(
+                files=people_candidates,
+                backend=config.people_backend,
+                threshold=config.people_threshold,
+                clip_model=config.clip_model,
+                progress=(lambda n, d: prog.update(n, d)),
+            )
+        finally:
+            prog.close()
+        summary.people_backend_used = people_used
+        summary.people_detected = len(people_flagged)
+        summary.people_results = list(people_flagged.values())
+
     # 6. Zielpfade planen (inkl. case-insensitivem Kollisionsschutz)
     registry = CollisionRegistry()
     planned_transfers: list[PlanItem] = []
@@ -490,6 +742,7 @@ def run_pipeline(
         mkey = _norm_key(media.source_path)
         meme_res = meme_flagged.get(mkey)
         group_id = non_keeper_map.get(mkey)
+        people_res = people_flagged.get(mkey)
 
         if meme_res is not None and config.meme_action == SimilarAction.SKIP:
             summary.items.append(
@@ -509,6 +762,7 @@ def run_pipeline(
             summary.similar_skipped += 1
             continue
 
+        is_people_item = False
         try:
             filename = build_filename(
                 media,
@@ -521,6 +775,15 @@ def run_pipeline(
             elif group_id is not None and config.similar_action == SimilarAction.QUARANTINE:
                 target_dir = config.dest / "_similar" / f"group_{group_id:04d}"
                 action = ActionType.QUARANTINE_SIMILAR
+            elif people_res is not None and config.split_people:
+                target_dir = render_target_dir(
+                    config.dest,
+                    media,
+                    config.structure,
+                    type_override=config.people_dir,
+                )
+                action = _mode_to_action(config.mode)
+                is_people_item = True
             else:
                 target_dir = render_target_dir(config.dest, media, config.structure)
                 action = _mode_to_action(config.mode)
@@ -537,6 +800,7 @@ def run_pipeline(
                     media=media,
                     action=ActionType.ERROR,
                     similar_group_id=group_id,
+                    is_people=is_people_item,
                     error=f"Failed to compute destination path: {exc}",
                 )
             )
@@ -550,6 +814,7 @@ def run_pipeline(
                     action=ActionType.SKIP_DUPLICATE,
                     duplicate_of=dup_of,
                     similar_group_id=group_id,
+                    is_people=is_people_item,
                 )
             )
             summary.exact_duplicates += 1
@@ -561,6 +826,7 @@ def run_pipeline(
             dest_path=final_path,
             collision_renamed=was_renamed,
             similar_group_id=group_id,
+            is_people=is_people_item,
         )
         planned_transfers.append(item)
         summary.items.append(item)
@@ -583,6 +849,11 @@ def run_pipeline(
                 mr = meme_flagged.get(_norm_key(item.media.source_path))
                 if mr is not None:
                     mr.dest_path = item.dest_path
+            elif item.is_people:
+                summary.people_transferred += 1
+                pr = people_flagged.get(_norm_key(item.media.source_path))
+                if pr is not None:
+                    pr.dest_path = item.dest_path
             summary.transferred += 1
     else:
         prog = _StageProgress(
@@ -623,6 +894,11 @@ def run_pipeline(
                             mr = meme_flagged.get(src_key)
                             if mr is not None:
                                 mr.dest_path = final_path
+                        elif item.is_people:
+                            summary.people_transferred += 1
+                            pr = people_flagged.get(src_key)
+                            if pr is not None:
+                                pr.dest_path = final_path
                         summary.transferred += 1
                 except Exception as exc:
                     item.action = ActionType.ERROR
@@ -789,6 +1065,19 @@ def run_pipeline(
                     "categories": sorted(config.meme_categories),
                     "detected_count": summary.memes_detected,
                     "results": [r.to_dict() for r in summary.meme_results],
+                },
+            )
+
+        if config.split_people and (config.people_report_path or summary.people_results):
+            p_path = config.people_report_path or (config.dest / "people_report.json")
+            _write_json(
+                p_path,
+                {
+                    "backend": summary.people_backend_used,
+                    "threshold": config.people_threshold,
+                    "people_dir": config.people_dir,
+                    "detected_count": summary.people_detected,
+                    "results": [r.to_dict() for r in summary.people_results],
                 },
             )
 
