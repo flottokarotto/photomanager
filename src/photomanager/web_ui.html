@@ -387,6 +387,7 @@
           </div>
         </div>
         <div class="row" style="margin-top: 12px; gap: 16px;">
+          <label class="inline"><input type="checkbox" id="opt-skip-live-photos" checked> Skip Live Photo clips (*.heic.qt, companion .mov)</label>
           <label class="inline"><input type="checkbox" id="opt-remove-empty"> Remove empty source folders</label>
           <label class="inline"><input type="checkbox" id="opt-lowercase-ext"> Lowercase extensions</label>
           <label class="inline"><input type="checkbox" id="opt-quarantine-only"> Quarantine-only (in-place)</label>
@@ -688,6 +689,7 @@ async function startJob(dryRun) {
     collision_style: $("opt-collision").value,
     date_fallback: $("opt-date-fallback").value,
     dedup_backend: $("opt-dedup-backend").value,
+    skip_live_photos: $("opt-skip-live-photos").checked,
     remove_empty_dirs: $("opt-remove-empty").checked,
     lowercase_ext: $("opt-lowercase-ext").checked,
     quarantine_only: $("opt-quarantine-only").checked,

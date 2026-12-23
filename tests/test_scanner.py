@@ -90,16 +90,33 @@ class TestScanner(unittest.TestCase):
             src = root / "src"
             dest = root / "dest"
             src.mkdir()
-            qt_file = src / "2021-10-08_15-28-40_062.heic.qt"
-            qt_file.write_bytes(b"fake-qt-video")
+            qt_live = src / "2021-10-08_15-28-40_062.heic.qt"
+            still = src / "IMG_1000.HEIC"
+            mov_live = src / "IMG_1000.MOV"
+            standalone_qt = src / "holiday.qt"
+            standalone_mov = src / "clip.mov"
 
-            self.assertEqual(classify_media_type(qt_file), MediaType.VIDEO)
+            for p in (qt_live, still, mov_live, standalone_qt, standalone_mov):
+                p.write_bytes(b"fake-media")
+
+            self.assertEqual(classify_media_type(qt_live), MediaType.VIDEO)
             self.assertEqual(classify_media_type(Path("a.jfif")), MediaType.IMAGE)
             self.assertEqual(classify_media_type(Path("a.jxl")), MediaType.IMAGE)
 
-            files, _ = scan_sources([src], dest)
-            self.assertEqual([f.source_path.name for f in files], ["2021-10-08_15-28-40_062.heic.qt"])
-            self.assertEqual(files[0].media_type, MediaType.VIDEO)
+            # Default skip_live_photos=True skips *.heic.qt and companion IMG_1000.MOV
+            files_default, ignored_default = scan_sources([src], dest)
+            self.assertEqual(
+                [f.source_path.name for f in files_default],
+                ["clip.mov", "holiday.qt", "IMG_1000.HEIC"],
+            )
+            self.assertEqual(ignored_default, 2)
+
+            # With skip_live_photos=False all clips are included as videos
+            files_all, ignored_all = scan_sources([src], dest, skip_live_photos=False)
+            self.assertEqual(len(files_all), 5)
+            self.assertEqual(ignored_all, 0)
+            qt_entry = next(f for f in files_all if f.source_path == qt_live)
+            self.assertEqual(qt_entry.media_type, MediaType.VIDEO)
 
 
 if __name__ == "__main__":

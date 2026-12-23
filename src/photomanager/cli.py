@@ -282,6 +282,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="Comma-separated blacklist of file extensions (e.g. 'gif,bmp').",
     )
     parser.add_argument(
+        "--skip-live-photos",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Skip Live Photo motion clips (e.g. *.heic.qt or *.mov paired with a still photo; enabled by default).",
+    )
+    parser.add_argument(
         "--follow-symlinks",
         action="store_true",
         help="Follow symbolic links (with cycle protection).",
@@ -490,6 +496,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         quarantine_report_path=args.quarantine_report,
         include_ext=_parse_ext_list(args.include_ext),
         exclude_ext=_parse_ext_list(args.exclude_ext),
+        skip_live_photos=args.skip_live_photos,
         follow_symlinks=args.follow_symlinks,
         remove_empty_dirs=args.remove_empty_dirs,
         dry_run=args.dry_run,

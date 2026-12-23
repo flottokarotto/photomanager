@@ -193,6 +193,7 @@ photomanager --sources-file sources.txt -o "D:\Sorted" --mode move --detect-simi
 | `--clip-model` | Custom OpenCLIP model (`Name:Pretrained`) | `MobileCLIP-S1:datacompdr` |
 | `--quarantine-report` | Custom path for quarantine JSON report | `<dest>/quarantine_report.json` |
 | `--include-ext` / `--exclude-ext` | Comma-separated extension whitelist / blacklist | *(all media)* |
+| `--skip-live-photos` / `--no-skip-live-photos` | Skip Apple/iOS Live Photo motion clips (`*.heic.qt`, companion `.mov`/`.qt`) | `on` |
 | `--follow-symlinks` | Follow symbolic links (with cycle protection) | `off` |
 | `--remove-empty-dirs` | Remove empty subdirectories from sources after the run | `off` |
 | `-n, --dry-run` | Simulate only — do not modify files | `off` |

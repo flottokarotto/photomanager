@@ -174,6 +174,7 @@ class SortConfig:
     quarantine_report_path: Path | None = None
     include_ext: set[str] | None = None
     exclude_ext: set[str] | None = None
+    skip_live_photos: bool = True
     follow_symlinks: bool = False
     remove_empty_dirs: bool = False
     dry_run: bool = False

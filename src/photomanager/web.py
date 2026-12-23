@@ -325,6 +325,7 @@ def _build_config_from_payload(payload: dict[str, Any]) -> SortConfig:
         meme_threshold=threshold_meme,
         meme_categories=cats,
         meme_action=SimilarAction(str(payload.get("meme_action", "quarantine"))),
+        skip_live_photos=bool(payload.get("skip_live_photos", True)),
         remove_empty_dirs=bool(payload.get("remove_empty_dirs", False)),
         dry_run=bool(payload.get("dry_run", False)),
         report_path=report_path,

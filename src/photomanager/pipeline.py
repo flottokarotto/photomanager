@@ -147,6 +147,7 @@ def _run_quarantine_only(
         follow_symlinks=config.follow_symlinks,
         exclude_dest=False,
         exclude_dir_names={"_quarantine", "_similar"},
+        skip_live_photos=config.skip_live_photos,
     )
     summary.scanned_total = len(scanned)
     summary.ignored_files = ignored_count
@@ -358,6 +359,7 @@ def run_pipeline(
         include_ext=config.include_ext,
         exclude_ext=config.exclude_ext,
         follow_symlinks=config.follow_symlinks,
+        skip_live_photos=config.skip_live_photos,
     )
     summary.scanned_total = len(scanned)
     summary.ignored_files = ignored_count

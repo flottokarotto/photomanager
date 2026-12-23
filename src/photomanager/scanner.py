@@ -69,6 +69,26 @@ IGNORED_FILENAMES: frozenset[str] = frozenset(
     }
 )
 
+LIVE_PHOTO_DOUBLE_SUFFIXES: tuple[str, ...] = (
+    ".heic.qt",
+    ".heif.qt",
+    ".jpg.qt",
+    ".jpeg.qt",
+    ".heic.mov",
+    ".heif.mov",
+)
+
+
+def is_live_photo_clip(path: Path, sibling_image_stems: set[str] | None = None) -> bool:
+    """Return True for Apple/iOS Live Photo motion clips (double suffix or companion .mov/.qt)."""
+    name_lower = path.name.lower()
+    if name_lower.endswith(LIVE_PHOTO_DOUBLE_SUFFIXES):
+        return True
+    if sibling_image_stems and path.suffix.lower() in {".mov", ".qt"}:
+        if path.stem.lower() in sibling_image_stems:
+            return True
+    return False
+
 
 def _normalize_ext_set(exts: Iterable[str] | None) -> set[str] | None:
     if exts is None:
@@ -119,6 +139,7 @@ def scan_sources(
     follow_symlinks: bool = False,
     exclude_dest: bool = True,
     exclude_dir_names: Iterable[str] | None = None,
+    skip_live_photos: bool = True,
 ) -> tuple[list[MediaFile], int]:
     """Scannt mehrere Quellordner rekursiv nach Bildern und Videos.
 
@@ -182,12 +203,23 @@ def scan_sources(
                 filtered_dirs.append(dname)
             dirnames[:] = filtered_dirs
 
+            sibling_image_stems: set[str] = set()
+            if skip_live_photos:
+                sibling_image_stems = {
+                    Path(fn).stem.lower()
+                    for fn in filenames
+                    if not _is_junk_file(fn) and Path(fn).suffix.lower() in IMAGE_EXTENSIONS
+                }
+
             for fname in sorted(filenames, key=lambda s: s.lower()):
                 if _is_junk_file(fname):
                     ignored_count += 1
                     continue
 
                 fpath = current_dir / fname
+                if skip_live_photos and is_live_photo_clip(fpath, sibling_image_stems):
+                    ignored_count += 1
+                    continue
                 try:
                     real_key = os.path.normcase(os.path.realpath(fpath))
                 except OSError:
