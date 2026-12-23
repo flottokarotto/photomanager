@@ -6,6 +6,7 @@ import errno
 import os
 import re
 import shutil
+from collections.abc import Sequence
 from pathlib import Path
 
 from photomanager.hashing import CHUNK_SIZE, compute_sha256
@@ -170,12 +171,13 @@ class CollisionRegistry:
         desired_path: Path,
         style: CollisionStyle = CollisionStyle.COUNTER,
         force_rename: bool = False,
+        allow_duplicate_skip: bool = True,
     ) -> tuple[Path | None, bool, Path | None]:
         """Reserviert einen freien Zielpfad.
 
         Rückgabe: `(final_path, was_collision_renamed, duplicate_of_existing_path)`.
-        Existiert am gewünschten Pfad bereits eine byte-identische Datei, wird
-        `(None, False, existing_path)` zurückgegeben.
+        Existiert am gewünschten Pfad bereits eine byte-identische Datei und ist
+        `allow_duplicate_skip=True`, wird `(None, False, existing_path)` zurückgegeben.
         """
         parent = desired_path.parent
         stem = desired_path.stem
@@ -184,7 +186,7 @@ class CollisionRegistry:
         if not force_rename:
             dkey = self.key(desired_path)
             exists_disk = self._candidate_exists_on_disk(desired_path)
-            if exists_disk and self._is_identical_existing(media, desired_path):
+            if allow_duplicate_skip and exists_disk and self._is_identical_existing(media, desired_path):
                 return None, False, desired_path
             if dkey not in self._reserved and not exists_disk:
                 self._reserved.add(dkey)
@@ -195,7 +197,7 @@ class CollisionRegistry:
             first = parent / f"{stem}_{sha8}{ext}"
             fkey = self.key(first)
             exists_disk = self._candidate_exists_on_disk(first)
-            if exists_disk and self._is_identical_existing(media, first):
+            if allow_duplicate_skip and exists_disk and self._is_identical_existing(media, first):
                 return None, False, first
             if fkey not in self._reserved and not exists_disk:
                 self._reserved.add(fkey)
@@ -206,7 +208,7 @@ class CollisionRegistry:
                 cand = parent / f"{stem}_{sha8}_{counter}{ext}"
                 ckey = self.key(cand)
                 exists_disk = self._candidate_exists_on_disk(cand)
-                if exists_disk and self._is_identical_existing(media, cand):
+                if allow_duplicate_skip and exists_disk and self._is_identical_existing(media, cand):
                     return None, False, cand
                 if ckey not in self._reserved and not exists_disk:
                     self._reserved.add(ckey)
@@ -218,7 +220,7 @@ class CollisionRegistry:
             cand = parent / f"{stem}_{counter}{ext}"
             ckey = self.key(cand)
             exists_disk = self._candidate_exists_on_disk(cand)
-            if exists_disk and self._is_identical_existing(media, cand):
+            if allow_duplicate_skip and exists_disk and self._is_identical_existing(media, cand):
                 return None, False, cand
             if ckey not in self._reserved and not exists_disk:
                 self._reserved.add(ckey)
@@ -260,6 +262,7 @@ def transfer_file(
     registry: CollisionRegistry,
     media: MediaFile,
     style: CollisionStyle = CollisionStyle.COUNTER,
+    allow_duplicate_skip: bool = True,
 ) -> tuple[Path | None, bool, Path | None]:
     """Überträgt `src` atomar und ohne jemals eine bestehende Datei zu überschreiben.
 
@@ -304,7 +307,11 @@ def transfer_file(
         except FileExistsError:
             # Race Condition: Pfad wurde inzwischen von außen angelegt -> neu auflösen
             resolved, renamed, dup_of = registry.resolve_target(
-                media, dest, style=style, force_rename=True
+                media,
+                dest,
+                style=style,
+                force_rename=True,
+                allow_duplicate_skip=allow_duplicate_skip,
             )
             if dup_of is not None or resolved is None:
                 return None, False, dup_of
@@ -312,3 +319,108 @@ def transfer_file(
             collision_renamed = collision_renamed or renamed
 
     raise RuntimeError(f"Konnte keinen freien Zielpfad für {src} finden (nach {max_retries} Versuchen).")
+
+
+def _is_same_or_under(path_norm: str, base_norm: str) -> bool:
+    if path_norm == base_norm:
+        return True
+    prefix = base_norm.rstrip(os.sep) + os.sep
+    return path_norm.startswith(prefix)
+
+
+def remove_empty_directories(
+    roots: Sequence[Path],
+    dest: Path | None = None,
+    exclude_dest: bool = True,
+    excluded_dir_names: set[str] | None = None,
+    dry_run: bool = False,
+    planned_removed_files: set[str] | None = None,
+) -> list[Path]:
+    """Entfernt leere Unterverzeichnisse (bottom-up).
+
+    Schützt Quell-Wurzelordner, den Zielordner sowie optionale Ausschlussnamen.
+    Im `dry_run` werden Ordner gemeldet, die nach den geplanten Moves/Löschungen leer wären.
+    """
+    excluded_lower = {n.strip().lower() for n in (excluded_dir_names or set()) if n.strip()}
+    planned_files = planned_removed_files or set()
+    root_keys: set[str] = set()
+    resolved_roots: list[Path] = []
+    for r in roots:
+        try:
+            rr = Path(r).resolve()
+        except OSError:
+            continue
+        if not rr.is_dir():
+            continue
+        key = os.path.normcase(os.path.realpath(rr))
+        if key not in root_keys:
+            root_keys.add(key)
+            resolved_roots.append(rr)
+
+    dest_norm: str | None = None
+    if dest is not None:
+        try:
+            dest_norm = os.path.normcase(os.path.realpath(dest.resolve()))
+        except OSError:
+            dest_norm = None
+
+    removed: list[Path] = []
+    removed_keys: set[str] = set()
+
+    for root in resolved_roots:
+        for dirpath, _dirnames, _filenames in os.walk(root, topdown=False):
+            current = Path(dirpath)
+            try:
+                cur_key = os.path.normcase(os.path.realpath(current))
+            except OSError:
+                continue
+
+            if cur_key in root_keys or cur_key in removed_keys:
+                continue
+            if dest_norm is not None:
+                if cur_key == dest_norm:
+                    continue
+                if exclude_dest and _is_same_or_under(cur_key, dest_norm):
+                    continue
+
+            if excluded_lower:
+                try:
+                    rel_parts = current.relative_to(root).parts
+                except ValueError:
+                    rel_parts = current.parts
+                if any(part.lower() in excluded_lower for part in rel_parts):
+                    continue
+
+            if dry_run:
+                try:
+                    entries = list(current.iterdir())
+                except OSError:
+                    continue
+                all_gone = True
+                for entry in entries:
+                    try:
+                        ekey = os.path.normcase(os.path.realpath(entry))
+                    except OSError:
+                        all_gone = False
+                        break
+                    if entry.is_dir():
+                        if ekey not in removed_keys:
+                            all_gone = False
+                            break
+                    else:
+                        if ekey not in planned_files:
+                            all_gone = False
+                            break
+                if all_gone:
+                    removed_keys.add(cur_key)
+                    removed.append(current)
+            else:
+                try:
+                    if not any(current.iterdir()):
+                        current.rmdir()
+                        removed_keys.add(cur_key)
+                        removed.append(current)
+                except OSError:
+                    continue
+
+    return removed

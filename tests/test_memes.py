@@ -177,8 +177,8 @@ class TestMemes(unittest.TestCase):
             self.assertTrue(used.startswith("hybrid (exif+clip:"))
             self.assertEqual(len(flagged), 1)
             res = next(iter(flagged.values()))
-            self.assertLess(res.scores["photo"], 0.10)
-            self.assertGreater(res.scores["memes"], 0.25)
+            self.assertLess(res.scores["photo"], 0.35)
+            self.assertGreater(res.scores["memes"], 0.50)
             self.assertIn(res.category, {"memes", "screenshots", "stickers", "documents"})
             self.assertGreaterEqual(res.confidence, 0.50)
 

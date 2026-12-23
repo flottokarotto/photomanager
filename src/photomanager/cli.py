@@ -12,6 +12,7 @@ from photomanager.memes import DEFAULT_MEME_CATEGORIES, VALID_MEME_CATEGORIES
 from photomanager.models import (
     ActionType,
     CollisionStyle,
+    DuplicateAction,
     RunSummary,
     SimilarAction,
     SortConfig,
@@ -126,11 +127,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--structure",
-        default="YYYY/MM",
+        default="type/YYYY/MM",
         help=(
-            "Zielstruktur-Preset (YYYY/MM, YYYY/MM/DD, YYYY/MM/type, type/YYYY/MM, "
-            "type/YYYY/MM/DD) oder eigenes Template mit {year}, {month}, {day}, "
-            "{type}, {camera}, {ext}."
+            "Zielstruktur-Preset (Standard: type/YYYY/MM -> images/YYYY/MM und videos/YYYY/MM; "
+            "weitere: YYYY/MM, YYYY/MM/DD, YYYY/MM/type, type/YYYY/MM/DD) oder "
+            "eigenes Template mit {year}, {month}, {day}, {type}, {camera}, {ext}."
         ),
     )
     parser.add_argument(
@@ -179,6 +180,15 @@ def build_parser() -> argparse.ArgumentParser:
         "--no-check-dest",
         action="store_true",
         help="Vorhandene Dateien im Zielordner nicht vorab auf Duplikate prüfen.",
+    )
+    parser.add_argument(
+        "--duplicate-action",
+        choices=[a.value for a in DuplicateAction],
+        default=DuplicateAction.SKIP.value,
+        help=(
+            "Aktion für exakte Duplikate: skip (Standard, bleiben in Quelle), "
+            "quarantine (in <dest>/_duplicates/) oder delete (sicheres Löschen nach Referenzprüfung)."
+        ),
     )
     parser.add_argument(
         "--detect-similar",
@@ -236,8 +246,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--meme-threshold",
         type=_validate_probability,
-        default=0.60,
-        help="Wahrscheinlichkeitsschwelle für Meme-Quarantäne (0.0-1.0, Standard: 0.60).",
+        default=0.65,
+        help="Wahrscheinlichkeitsschwelle für Meme-Quarantäne (0.0-1.0, Standard: 0.65).",
     )
     parser.add_argument(
         "--meme-categories",
@@ -275,6 +285,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--follow-symlinks",
         action="store_true",
         help="Symbolischen Verknüpfungen folgen (mit Zyklen-Schutz).",
+    )
+    parser.add_argument(
+        "--remove-empty-dirs",
+        action="store_true",
+        help="Leere Unterverzeichnisse in den Quellordnern nach dem Lauf entfernen (schützt Quell-Wurzelordner und Zielordner).",
     )
     parser.add_argument(
         "-n",
@@ -330,6 +345,12 @@ def _print_summary(summary: RunSummary, config: SortConfig) -> None:
                 break
             if item.action == ActionType.SKIP_DUPLICATE:
                 print(f"  [DUPLIKAT]  {item.media.source_path} == {item.duplicate_of}")
+            elif item.action == ActionType.QUARANTINE_DUPLICATE:
+                suffix = " [KOLLISION]" if item.collision_renamed else ""
+                print(f"  [DUP-QUARANTÄNE]{suffix} {item.media.source_path} -> {item.dest_path}")
+            elif item.action == ActionType.DELETE_DUPLICATE:
+                verb = "DUP-DELETE-PLAN" if config.dry_run else "DUP-GELÖSCHT"
+                print(f"  [{verb}] {item.media.source_path} (Referenz: {item.duplicate_of})")
             elif item.action == ActionType.SKIP_SIMILAR:
                 print(f"  [ÄHNLICH-SKIP G{item.similar_group_id}] {item.media.source_path}")
             elif item.action == ActionType.QUARANTINE_SIMILAR:
@@ -348,6 +369,22 @@ def _print_summary(summary: RunSummary, config: SortConfig) -> None:
                 print(f"  [{verb}]{suffix} {item.media.source_path} -> {item.dest_path}")
             shown += 1
 
+    if config.verbose or (config.dry_run and not config.quiet):
+        if summary.removed_empty_dirs:
+            verb = "LEER-ORDNER-PLAN" if config.dry_run else "LEER-ORDNER-GELÖSCHT"
+            for rdir in summary.removed_empty_dirs[:25]:
+                print(f"  [{verb}] {rdir}")
+            if len(summary.removed_empty_dirs) > 25:
+                print(f"  ... ({len(summary.removed_empty_dirs) - 25} weitere leere Ordner)")
+
+    error_items = [i for i in summary.items if i.action == ActionType.ERROR]
+    if error_items and not config.verbose:
+        print("--- Fehler ---")
+        for err_item in error_items[:50]:
+            print(f"  [FEHLER]    {err_item.media.source_path}: {err_item.error}")
+        if len(error_items) > 50:
+            print(f"  ... ({len(error_items) - 50} weitere Fehler; nutze -v für alle)")
+
     header = "=== Zusammenfassung (DRY-RUN) ===" if config.dry_run else "=== Zusammenfassung ==="
     print(header)
     print(
@@ -356,7 +393,13 @@ def _print_summary(summary: RunSummary, config: SortConfig) -> None:
     )
     transfer_label = "Geplant" if config.dry_run else "Übertragen"
     print(f"{transfer_label}:         {summary.transferred} (Modus: {config.mode.value})")
-    print(f"Exakte Duplikate:   {summary.exact_duplicates}")
+    if config.duplicate_action != DuplicateAction.SKIP:
+        print(
+            f"Exakte Duplikate:   {summary.exact_duplicates} "
+            f"(Quarantäne: {summary.duplicates_quarantined}, gelöscht: {summary.duplicates_deleted})"
+        )
+    else:
+        print(f"Exakte Duplikate:   {summary.exact_duplicates}")
     print(f"Kollisionen gelöst: {summary.collisions_resolved}")
     if config.detect_similar:
         print(
@@ -368,6 +411,8 @@ def _print_summary(summary: RunSummary, config: SortConfig) -> None:
             f"Memes/Nicht-Fotos:  {summary.memes_detected} "
             f"(Quarantäne: {summary.memes_quarantined}, übersprungen: {summary.memes_skipped})"
         )
+    if config.remove_empty_dirs:
+        print(f"Leere Ordner:       {summary.empty_dirs_removed}")
     print(f"Fehler:             {summary.errors}")
     print(
         f"Backends:           Dedup={summary.dedup_backend_used} | "
@@ -377,7 +422,18 @@ def _print_summary(summary: RunSummary, config: SortConfig) -> None:
     )
 
 
+def _configure_safe_stdio() -> None:
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if callable(reconfigure):
+            try:
+                reconfigure(errors="replace")
+            except Exception:
+                pass
+
+
 def main(argv: Sequence[str] | None = None) -> int:
+    _configure_safe_stdio()
     parser = build_parser()
     args = parser.parse_args(argv)
 
@@ -417,6 +473,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         metadata_backend=args.metadata_backend,
         exiftool_path=args.exiftool_path,
         check_dest=not args.no_check_dest,
+        duplicate_action=DuplicateAction(args.duplicate_action),
         detect_similar=args.detect_similar,
         similar_backend=args.similar_backend,
         czkawka_path=args.czkawka_path,
@@ -434,6 +491,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         include_ext=_parse_ext_list(args.include_ext),
         exclude_ext=_parse_ext_list(args.exclude_ext),
         follow_symlinks=args.follow_symlinks,
+        remove_empty_dirs=args.remove_empty_dirs,
         dry_run=args.dry_run,
         report_path=args.report,
         similar_report_path=args.similar_report,

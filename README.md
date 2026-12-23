@@ -87,9 +87,13 @@ photomanager "D:\Fotos" -o "D:\Sortiert" --detect-similar --similar-action quara
 photomanager "D:\Quelle1" "D:\Quelle2" -o "D:\Sortiert" --collision-style hash --report "D:\Sortiert\sort_report.json"
 ```
 
-### 6. Verschieben statt kopieren
+### 6. Verschieben statt kopieren (inkl. Umgang mit exakten Duplikaten)
 ```powershell
-photomanager "D:\Eingang" -o "D:\Sortiert" --mode move
+# Duplikate sicher in D:\Sortiert\_duplicates\ sammeln
+photomanager "D:\Eingang" -o "D:\Sortiert" --mode move --duplicate-action quarantine
+
+# Oder nach erfolgreicher Referenzprüfung sicher aus den Quellen löschen (inkl. leerer Unterordner)
+photomanager "D:\Eingang" -o "D:\Sortiert" --mode move --duplicate-action delete --remove-empty-dirs
 ```
 
 ### 7. Memes, Screenshots & Sticker direkt beim Sortieren in Quarantäne legen
@@ -126,7 +130,7 @@ photomanager --sources-file quellen.txt -o "D:\Sortiert" --detect-similar --simi
 | `-i, --sources-file` | Textdatei mit Quellpfaden (ein Pfad pro Zeile, `#` Kommentare, Anführungszeichen erlaubt; mehrfach angebbar) | *(keine)* |
 | `-o, --dest` | Zielordner | *(Pflicht)* |
 | `--mode` | `copy`, `move` oder `hardlink` | `copy` |
-| `--structure` | Preset (`YYYY/MM`, `YYYY/MM/DD`, `YYYY/MM/type`, `type/YYYY/MM`, `type/YYYY/MM/DD`) oder Template (`{year}`, `{month}`, `{day}`, `{type}`, `{camera}`, `{ext}`) | `YYYY/MM` |
+| `--structure` | Preset (`type/YYYY/MM` → `images/` & `videos/`, `type/YYYY/MM/DD`, `YYYY/MM`, `YYYY/MM/DD`, `YYYY/MM/type`) oder Template (`{year}`, `{month}`, `{day}`, `{type}`, `{camera}`, `{ext}`) | `type/YYYY/MM` |
 | `--rename-pattern` | Muster ohne Endung (`{date}`, `{time}`, `{stem}`, `{camera}`) | *(Originalname)* |
 | `--lowercase-ext` | Dateiendungen auf Kleinbuchstaben setzen | `aus` |
 | `--collision-style` | `counter` (`_1`, `_2`) oder `hash` (`_<sha8>`) | `counter` |
@@ -135,6 +139,7 @@ photomanager --sources-file quellen.txt -o "D:\Sortiert" --detect-similar --simi
 | `--metadata-backend` | `auto`, `hybrid` (Pillow+ExifTool), `exiftool` oder `builtin` | `auto` |
 | `--exiftool-path` | Eigener Pfad zu `exiftool` | `PATH` |
 | `--no-check-dest` | Bestehende Zieldateien nicht auf Duplikate prüfen | `aus` |
+| `--duplicate-action` | `skip` (bleiben in Quelle), `quarantine` (`_duplicates/`) oder `delete` (nach Referenzprüfung) | `skip` |
 | `--detect-similar` | Optionale Ähnlichkeitserkennung aktivieren | `aus` |
 | `--similar-backend` | `auto`, `czkawka` oder `builtin` | `auto` |
 | `--czkawka-path` | Eigener Pfad zu `czkawka_cli` | `PATH` |
@@ -144,13 +149,14 @@ photomanager --sources-file quellen.txt -o "D:\Sortiert" --detect-similar --simi
 | `--quarantine-memes` | Hybride Meme-/Screenshot-/Sticker-Quarantäne aktivieren | `aus` |
 | `--quarantine-only` | Bereits sortierten Ordner nachträglich bereinigen (ohne neu zu sortieren) | `aus` |
 | `--meme-backend` | `auto` (CLIP falls installiert), `clip` oder `heuristic` | `auto` |
-| `--meme-threshold` | Wahrscheinlichkeitsschwelle (`0.0–1.0`) | `0.60` |
+| `--meme-threshold` | Wahrscheinlichkeitsschwelle (`0.0–1.0`) | `0.65` |
 | `--meme-categories` | Kategorien: `memes,screenshots,stickers,documents` | `memes,screenshots,stickers` |
 | `--meme-action` | `quarantine`, `report` oder `skip` | `quarantine` |
 | `--clip-model` | Eigenes OpenCLIP-Modell (`Name:Pretrained`) | `auto` |
 | `--quarantine-report` | Eigenen Pfad für Quarantäne-JSON | `<dest>/quarantine_report.json` |
 | `--include-ext` / `--exclude-ext` | Endungs-Filter (kommagetrennt) | *(alle Medien)* |
 | `--follow-symlinks` | Symlinks mit Zyklen-Schutz folgen | `aus` |
+| `--remove-empty-dirs` | Leere Unterverzeichnisse in den Quellen entfernen | `aus` |
 | `-n, --dry-run` | Nur simulieren | `aus` |
 | `--report` | Vollständigen JSON-Bericht schreiben | *(kein)* |
 | `--similar-report` | Eigenen Pfad für Ähnlichkeits-JSON | `<dest>/similar_images_report.json` |

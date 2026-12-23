@@ -31,11 +31,19 @@ class SimilarAction(Enum):
     SKIP = "skip"
 
 
+class DuplicateAction(Enum):
+    SKIP = "skip"
+    QUARANTINE = "quarantine"
+    DELETE = "delete"
+
+
 class ActionType(Enum):
     COPY = "copy"
     MOVE = "move"
     HARDLINK = "hardlink"
     SKIP_DUPLICATE = "skip_duplicate"
+    QUARANTINE_DUPLICATE = "quarantine_duplicate"
+    DELETE_DUPLICATE = "delete_duplicate"
     SKIP_SIMILAR = "skip_similar"
     QUARANTINE_SIMILAR = "quarantine_similar"
     SKIP_MEME = "skip_meme"
@@ -140,7 +148,7 @@ class SortConfig:
     sources: list[Path]
     dest: Path
     mode: TransferMode = TransferMode.COPY
-    structure: str = "YYYY/MM"
+    structure: str = "type/YYYY/MM"
     rename_pattern: str | None = None
     lowercase_ext: bool = False
     collision_style: CollisionStyle = CollisionStyle.COUNTER
@@ -149,6 +157,7 @@ class SortConfig:
     metadata_backend: str = "auto"
     exiftool_path: str | None = None
     check_dest: bool = True
+    duplicate_action: DuplicateAction = DuplicateAction.SKIP
     detect_similar: bool = False
     similar_backend: str = "auto"
     czkawka_path: str | None = None
@@ -158,7 +167,7 @@ class SortConfig:
     quarantine_memes: bool = False
     quarantine_only: bool = False
     meme_backend: str = "auto"
-    meme_threshold: float = 0.60
+    meme_threshold: float = 0.65
     meme_categories: set[str] = field(default_factory=lambda: {"memes", "screenshots", "stickers"})
     meme_action: SimilarAction = SimilarAction.QUARANTINE
     clip_model: str | None = None
@@ -166,6 +175,7 @@ class SortConfig:
     include_ext: set[str] | None = None
     exclude_ext: set[str] | None = None
     follow_symlinks: bool = False
+    remove_empty_dirs: bool = False
     dry_run: bool = False
     report_path: Path | None = None
     similar_report_path: Path | None = None
@@ -181,6 +191,9 @@ class RunSummary:
     videos_found: int = 0
     ignored_files: int = 0
     exact_duplicates: int = 0
+    duplicates_quarantined: int = 0
+    duplicates_deleted: int = 0
+    empty_dirs_removed: int = 0
     collisions_resolved: int = 0
     similar_groups: int = 0
     similar_quarantined: int = 0
@@ -198,6 +211,7 @@ class RunSummary:
     items: list[PlanItem] = field(default_factory=list)
     similar_group_list: list[SimilarGroup] = field(default_factory=list)
     meme_results: list[MemeResult] = field(default_factory=list)
+    removed_empty_dirs: list[Path] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -214,6 +228,9 @@ class RunSummary:
                 "videos_found": self.videos_found,
                 "ignored_files": self.ignored_files,
                 "exact_duplicates": self.exact_duplicates,
+                "duplicates_quarantined": self.duplicates_quarantined,
+                "duplicates_deleted": self.duplicates_deleted,
+                "empty_dirs_removed": self.empty_dirs_removed,
                 "collisions_resolved": self.collisions_resolved,
                 "similar_groups": self.similar_groups,
                 "similar_quarantined": self.similar_quarantined,
@@ -226,5 +243,6 @@ class RunSummary:
             },
             "similar_groups": [g.to_dict() for g in self.similar_group_list],
             "meme_results": [r.to_dict() for r in self.meme_results],
+            "removed_empty_dirs": [str(p) for p in self.removed_empty_dirs],
             "items": [i.to_dict() for i in self.items],
         }

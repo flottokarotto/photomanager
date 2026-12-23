@@ -8,3 +8,4 @@ build/
 .pytest_cache/
 *.report.json
 similar_images_report.json
+quellen.txt

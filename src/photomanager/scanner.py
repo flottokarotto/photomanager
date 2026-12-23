@@ -12,6 +12,9 @@ IMAGE_EXTENSIONS: frozenset[str] = frozenset(
     {
         ".jpg",
         ".jpeg",
+        ".jpe",
+        ".jfif",
+        ".jxl",
         ".png",
         ".gif",
         ".bmp",
@@ -38,6 +41,7 @@ VIDEO_EXTENSIONS: frozenset[str] = frozenset(
     {
         ".mp4",
         ".mov",
+        ".qt",
         ".m4v",
         ".avi",
         ".mkv",
@@ -47,9 +51,12 @@ VIDEO_EXTENSIONS: frozenset[str] = frozenset(
         ".3gp",
         ".3g2",
         ".mts",
+        ".m2t",
         ".m2ts",
         ".mpg",
         ".mpeg",
+        ".ogv",
+        ".vob",
         ".ts",
     }
 )

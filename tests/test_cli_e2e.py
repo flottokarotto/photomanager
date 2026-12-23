@@ -269,8 +269,8 @@ class TestCLIEndToEnd(unittest.TestCase):
             self.assertEqual(report["counts"]["similar_groups"], 1)
             self.assertEqual(report["counts"]["similar_quarantined"], 1)
             self.assertEqual(report["counts"]["transferred"], 3)
-            self.assertTrue((dest / "2023" / "04" / "hero.jpg").exists())
-            self.assertTrue((dest / "2024" / "05" / "VID_20240506_120000.mp4").exists())
+            self.assertTrue((dest / "images" / "2023" / "04" / "hero.jpg").exists())
+            self.assertTrue((dest / "videos" / "2024" / "05" / "VID_20240506_120000.mp4").exists())
             self.assertTrue((dest / "_similar" / "group_0001" / "hero_small.jpg").exists())
 
     def test_quarantine_memes_normal_and_inplace_mode(self) -> None:
@@ -386,8 +386,8 @@ class TestCLIEndToEnd(unittest.TestCase):
                 check=False,
             )
             self.assertEqual(proc.returncode, 0, msg=proc.stderr)
-            self.assertTrue((dest / "2022" / "08" / "beach.jpg").exists())
-            self.assertTrue((dest / "2022" / "09" / "mountain.jpg").exists())
+            self.assertTrue((dest / "images" / "2022" / "08" / "beach.jpg").exists())
+            self.assertTrue((dest / "images" / "2022" / "09" / "mountain.jpg").exists())
 
             # Ohne Quellen und ohne --sources-file muss Exit-Code 2 kommen
             missing = subprocess.run(
@@ -398,6 +398,227 @@ class TestCLIEndToEnd(unittest.TestCase):
                 check=False,
             )
             self.assertEqual(missing.returncode, 2)
+
+    def test_duplicate_action_quarantine_and_delete(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+
+            # 1) Quarantine (Dry-Run + echt)
+            s1 = root / "q_src1"
+            s2 = root / "q_src2"
+            d_q = root / "q_dest"
+            s1.mkdir()
+            s2.mkdir()
+            keeper = s1 / "photo.jpg"
+            _create_image(keeper, seed=55, size=(200, 150), dt_str="2023:05:10 10:00:00")
+            dup = s2 / "photo_copy.jpg"
+            dup.write_bytes(keeper.read_bytes())
+
+            dry_q = subprocess.run(
+                _cli_cmd(
+                    str(s1), str(s2), "-o", str(d_q),
+                    "--mode", "move", "--duplicate-action", "quarantine",
+                    "--dedup-backend", "builtin", "--metadata-backend", "builtin",
+                    "--no-progress", "--dry-run",
+                ),
+                capture_output=True, text=True, encoding="utf-8", check=False,
+            )
+            self.assertEqual(dry_q.returncode, 0, msg=dry_q.stderr)
+            self.assertTrue(keeper.exists())
+            self.assertTrue(dup.exists())
+
+            rep_q = root / "rep_q.json"
+            run_q = subprocess.run(
+                _cli_cmd(
+                    str(s1), str(s2), "-o", str(d_q),
+                    "--mode", "move", "--duplicate-action", "quarantine",
+                    "--dedup-backend", "builtin", "--metadata-backend", "builtin",
+                    "--report", str(rep_q), "--no-progress",
+                ),
+                capture_output=True, text=True, encoding="utf-8", check=False,
+            )
+            self.assertEqual(run_q.returncode, 0, msg=run_q.stderr)
+            data_q = json.loads(rep_q.read_text(encoding="utf-8"))
+            self.assertEqual(data_q["counts"]["duplicates_quarantined"], 1)
+            self.assertEqual(data_q["counts"]["errors"], 0)
+            self.assertFalse(keeper.exists())
+            self.assertFalse(dup.exists())
+            self.assertTrue((d_q / "images" / "2023" / "05" / "photo.jpg").exists())
+            self.assertTrue((d_q / "_duplicates" / "photo_copy.jpg").exists())
+
+            # 2) Delete (source-vs-source UND source-vs-existing-dest)
+            ds1 = root / "d_src1"
+            ds2 = root / "d_src2"
+            d_del = root / "d_dest"
+            ds1.mkdir()
+            ds2.mkdir()
+            (d_del / "2022" / "01").mkdir(parents=True)
+
+            existing = d_del / "2022" / "01" / "already.jpg"
+            _create_image(existing, seed=88, size=(200, 150), dt_str="2022:01:02 09:00:00")
+            dup_of_existing = ds1 / "already_again.jpg"
+            dup_of_existing.write_bytes(existing.read_bytes())
+
+            k2 = ds1 / "fresh.jpg"
+            _create_image(k2, seed=99, size=(200, 150), dt_str="2024:03:04 15:00:00")
+            dup_of_k2 = ds2 / "fresh_dup.jpg"
+            dup_of_k2.write_bytes(k2.read_bytes())
+
+            dry_d = subprocess.run(
+                _cli_cmd(
+                    str(ds1), str(ds2), "-o", str(d_del),
+                    "--mode", "move", "--duplicate-action", "delete",
+                    "--dedup-backend", "builtin", "--metadata-backend", "builtin",
+                    "--no-progress", "--dry-run",
+                ),
+                capture_output=True, text=True, encoding="utf-8", check=False,
+            )
+            self.assertEqual(dry_d.returncode, 0, msg=dry_d.stderr)
+            self.assertTrue(dup_of_existing.exists())
+            self.assertTrue(dup_of_k2.exists())
+
+            rep_d = root / "rep_d.json"
+            run_d = subprocess.run(
+                _cli_cmd(
+                    str(ds1), str(ds2), "-o", str(d_del),
+                    "--mode", "move", "--duplicate-action", "delete",
+                    "--dedup-backend", "builtin", "--metadata-backend", "builtin",
+                    "--report", str(rep_d), "--no-progress",
+                ),
+                capture_output=True, text=True, encoding="utf-8", check=False,
+            )
+            self.assertEqual(run_d.returncode, 0, msg=run_d.stderr)
+            data_d = json.loads(rep_d.read_text(encoding="utf-8"))
+            self.assertEqual(data_d["counts"]["duplicates_deleted"], 2)
+            self.assertEqual(data_d["counts"]["errors"], 0)
+            self.assertTrue(existing.exists())
+            self.assertTrue((d_del / "images" / "2024" / "03" / "fresh.jpg").exists())
+            self.assertFalse(dup_of_existing.exists())
+            self.assertFalse(dup_of_k2.exists())
+            self.assertFalse(k2.exists())
+
+    def test_duplicate_delete_refuses_when_keeper_transfer_fails(self) -> None:
+        from unittest.mock import patch
+        from photomanager.models import DuplicateAction, SortConfig, TransferMode
+        from photomanager.pipeline import run_pipeline
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            s1 = root / "s1"
+            s2 = root / "s2"
+            dest = root / "dest"
+            s1.mkdir()
+            s2.mkdir()
+            k = s1 / "only.jpg"
+            _create_image(k, seed=12, size=(160, 120), dt_str="2023:01:01 10:00:00")
+            d = s2 / "only_copy.jpg"
+            d.write_bytes(k.read_bytes())
+
+            cfg = SortConfig(
+                sources=[s1, s2],
+                dest=dest,
+                mode=TransferMode.MOVE,
+                dedup_backend="builtin",
+                metadata_backend="builtin",
+                duplicate_action=DuplicateAction.DELETE,
+                no_progress=True,
+                quiet=True,
+            )
+            with patch("photomanager.pipeline.transfer_file", side_effect=OSError("disk full")):
+                summary = run_pipeline(cfg)
+
+            self.assertEqual(summary.duplicates_deleted, 0)
+            self.assertEqual(summary.errors, 2)
+            self.assertTrue(k.exists())
+            self.assertTrue(d.exists())
+
+    def test_remove_empty_dirs_dry_run_and_execute(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src = root / "src"
+            dest = root / "dest"
+            deep = src / "a" / "b" / "c"
+            keep_dir = src / "keep_dir"
+            deep.mkdir(parents=True)
+            keep_dir.mkdir(parents=True)
+
+            _create_image(deep / "photo.jpg", seed=31, size=(160, 120), dt_str="2023:07:01 10:00:00")
+            _create_image(keep_dir / "photo2.jpg", seed=32, size=(160, 120), dt_str="2023:07:02 10:00:00")
+            (keep_dir / "notes.txt").write_text("do not delete", encoding="utf-8")
+
+            dry_rep = root / "dry_empty.json"
+            dry = subprocess.run(
+                _cli_cmd(
+                    str(src), "-o", str(dest),
+                    "--mode", "move", "--remove-empty-dirs",
+                    "--dedup-backend", "builtin", "--metadata-backend", "builtin",
+                    "--report", str(dry_rep), "--no-progress", "--dry-run",
+                ),
+                capture_output=True, text=True, encoding="utf-8", check=False,
+            )
+            self.assertEqual(dry.returncode, 0, msg=dry.stderr)
+            dry_data = json.loads(dry_rep.read_text(encoding="utf-8"))
+            self.assertEqual(dry_data["counts"]["empty_dirs_removed"], 3)
+            self.assertTrue(deep.exists())
+            self.assertTrue(keep_dir.exists())
+
+            rep = root / "empty.json"
+            run = subprocess.run(
+                _cli_cmd(
+                    str(src), "-o", str(dest),
+                    "--mode", "move", "--remove-empty-dirs",
+                    "--dedup-backend", "builtin", "--metadata-backend", "builtin",
+                    "--report", str(rep), "--no-progress",
+                ),
+                capture_output=True, text=True, encoding="utf-8", check=False,
+            )
+            self.assertEqual(run.returncode, 0, msg=run.stderr)
+            data = json.loads(rep.read_text(encoding="utf-8"))
+            self.assertEqual(data["counts"]["empty_dirs_removed"], 3)
+            self.assertFalse((src / "a").exists())
+            self.assertTrue(src.exists())
+            self.assertTrue(keep_dir.exists())
+            self.assertTrue((keep_dir / "notes.txt").exists())
+
+    def test_unicode_stdout_and_errors_shown_without_verbose(self) -> None:
+        import io
+        from unittest.mock import patch
+        from photomanager.cli import _configure_safe_stdio, _print_summary
+        from photomanager.models import ActionType, MediaFile, MediaType, PlanItem, RunSummary, SortConfig
+
+        raw_buf = io.BytesIO()
+        cp1252_stream = io.TextIOWrapper(raw_buf, encoding="cp1252", errors="strict")
+
+        mf = MediaFile(
+            source_path=Path("D:/test/\u200eIMG_001.jpg"),
+            media_type=MediaType.IMAGE,
+            size=100,
+            mtime=0.0,
+        )
+        summary = RunSummary(
+            scanned_total=1,
+            images_found=1,
+            errors=1,
+            dry_run=True,
+            items=[
+                PlanItem(
+                    media=mf,
+                    action=ActionType.ERROR,
+                    error="Testfehler mit \u200e Zeichen",
+                )
+            ],
+        )
+        cfg = SortConfig(sources=[Path("D:/test")], dest=Path("D:/out"), dry_run=True, verbose=False)
+
+        with patch("sys.stdout", cp1252_stream):
+            _configure_safe_stdio()
+            _print_summary(summary, cfg)
+            cp1252_stream.flush()
+
+        text = raw_buf.getvalue().decode("cp1252", errors="replace")
+        self.assertIn("--- Fehler ---", text)
+        self.assertIn("[FEHLER]", text)
+        self.assertIn("IMG_001.jpg", text)
 
 
 if __name__ == "__main__":

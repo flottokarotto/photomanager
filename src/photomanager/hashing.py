@@ -285,7 +285,12 @@ def _deduplicate_with_czkawka(
                     continue
 
                 if dest_matches:
-                    dest_matches.sort(key=lambda p: str(p).lower())
+                    dest_matches.sort(
+                        key=lambda p: (
+                            "_duplicates" in [part.lower() for part in p.parts],
+                            str(p).lower(),
+                        )
+                    )
                     ref_path = dest_matches[0]
                     for _idx, media in source_matches:
                         duplicate_map[id(media)] = ref_path

@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 
 from photomanager.models import MediaType
-from photomanager.scanner import scan_sources
+from photomanager.scanner import classify_media_type, scan_sources
 
 
 class TestScanner(unittest.TestCase):
@@ -83,6 +83,23 @@ class TestScanner(unittest.TestCase):
             root = Path(tmp)
             with self.assertRaises(ValueError):
                 scan_sources([root / "missing"], root / "dest")
+
+    def test_qt_live_photo_and_extra_extensions(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src = root / "src"
+            dest = root / "dest"
+            src.mkdir()
+            qt_file = src / "2021-10-08_15-28-40_062.heic.qt"
+            qt_file.write_bytes(b"fake-qt-video")
+
+            self.assertEqual(classify_media_type(qt_file), MediaType.VIDEO)
+            self.assertEqual(classify_media_type(Path("a.jfif")), MediaType.IMAGE)
+            self.assertEqual(classify_media_type(Path("a.jxl")), MediaType.IMAGE)
+
+            files, _ = scan_sources([src], dest)
+            self.assertEqual([f.source_path.name for f in files], ["2021-10-08_15-28-40_062.heic.qt"])
+            self.assertEqual(files[0].media_type, MediaType.VIDEO)
 
 
 if __name__ == "__main__":

@@ -46,34 +46,43 @@ _MEME_NAME_RE = re.compile(
     re.IGNORECASE,
 )
 
-CATEGORY_ORDER: tuple[str, ...] = ("photo", "memes", "screenshots", "stickers", "documents")
+NON_PHOTO_ORDER: tuple[str, ...] = ("memes", "screenshots", "stickers", "documents")
 
-CATEGORY_PROMPTS: dict[str, tuple[str, ...]] = {
-    "photo": (
-        "a real candid photograph of people, family, friends, or pets",
-        "a real camera photograph of nature, landscape, vacation, street, or indoors",
-        "a real photograph of food, objects, cars, or everyday life",
-        "a natural unedited photograph taken with a smartphone or digital camera",
+PHOTO_SUB_PROMPTS: dict[str, tuple[str, ...]] = {
+    "photo_portrait": (
+        "a real portrait, headshot, or selfie photograph of a man, woman, baby, or child",
+        "a candid smartphone photo of friends or family smiling indoors or at a party",
+        "a real personal photograph of people taken with a phone camera",
     ),
+    "photo_pet": (
+        "a real photograph of a cat, dog, or pet indoors or outdoors",
+        "a candid photo of a pet sitting on furniture, a desk, or the floor",
+    ),
+    "photo_scene": (
+        "a real photograph of nature, landscape, buildings, street, or vacation",
+        "a real camera photograph of cars, food, rooms, or everyday objects",
+        "a real unedited indoor or outdoor photograph without added caption bars",
+    ),
+}
+
+NON_PHOTO_PROMPTS: dict[str, tuple[str, ...]] = {
     "memes": (
-        "an internet meme with bold text caption overlay",
-        "a funny joke image with a white or black caption bar containing text",
-        "a viral reaction meme picture shared on messaging apps",
-        "a meme image combining a picture with humorous written text",
+        "an internet image macro meme with bold white Impact font text added at top and bottom",
+        "a meme graphic with a solid white header bar and black digital caption text above an image",
+        "a digitally edited funny meme with large superimposed text overlay",
     ),
     "screenshots": (
-        "a smartphone screenshot of a chat conversation or messaging app",
-        "a screenshot of a social media post, tweet, reddit thread, or comment",
-        "a computer or phone screen capture of an app, website, or settings menu",
+        "a smartphone screenshot of a chat conversation, WhatsApp messages, or app interface",
+        "a screenshot of a social media post, tweet, reddit thread, or website page",
+        "a computer or phone screen capture showing user interface buttons, menus, or text",
     ),
     "stickers": (
-        "a cartoon drawing, comic panel, or digital illustration",
-        "a messaging sticker, emoji graphic, clipart, or vector icon",
-        "a flat graphic design, logo, or anime drawing",
+        "a cartoon drawing, comic strip, clipart, or vector illustration",
+        "a chat sticker, emoji graphic, logo, or flat graphic design",
     ),
     "documents": (
-        "a scanned document, receipt, invoice, letter, or page of printed text",
-        "a diagram, chart, infographic, presentation slide, or QR code",
+        "a flat scanned document, printed invoice, receipt, or form with only text and no people or pets",
+        "a digital QR code, barcode, chart, infographic, or presentation slide",
     ),
 }
 
@@ -307,18 +316,22 @@ def _classify_with_clip(
 
     model, preprocess, tokenizer, device, active_model_name = _load_clip(clip_model)
 
-    # Normalisierte Text-Prototypen pro Kategorie vorbereiten
-    proto_list = []
-    with torch.inference_mode():
-        for cat in CATEGORY_ORDER:
-            tokens = tokenizer(list(CATEGORY_PROMPTS[cat])).to(device)
-            feats = model.encode_text(tokens)
-            feats = feats / feats.norm(dim=-1, keepdim=True)
-            proto = feats.mean(dim=0)
-            proto = proto / proto.norm()
-            proto_list.append(proto)
-        text_features = torch.stack(proto_list, dim=0)  # [C, D]
-        logit_scale = model.logit_scale.exp().clamp(max=100.0)
+    # Normalisierte Text-Prototypen für Foto-Subklassen & Nicht-Foto-Kategorien
+    def _encode_prototypes(prompt_dict: dict[str, tuple[str, ...]], order: tuple[str, ...]):
+        protos = []
+        with torch.inference_mode():
+            for key in order:
+                tokens = tokenizer(list(prompt_dict[key])).to(device)
+                feats = model.encode_text(tokens)
+                feats = feats / feats.norm(dim=-1, keepdim=True)
+                proto = feats.mean(dim=0)
+                proto = proto / proto.norm()
+                protos.append(proto)
+        return torch.stack(protos, dim=0)
+
+    photo_features = _encode_prototypes(PHOTO_SUB_PROMPTS, tuple(PHOTO_SUB_PROMPTS.keys()))
+    non_photo_features = _encode_prototypes(NON_PHOTO_PROMPTS, NON_PHOTO_ORDER)
+    logit_scale = model.logit_scale.exp().clamp(max=100.0)
 
     results: list[MemeResult] = []
     for start in range(0, len(ambiguous), CLIP_BATCH_SIZE):
@@ -340,25 +353,40 @@ def _classify_with_clip(
             with torch.inference_mode():
                 img_features = model.encode_image(batch_tensor)
                 img_features = img_features / img_features.norm(dim=-1, keepdim=True)
-                logits = logit_scale * (img_features @ text_features.T)
-                probs = logits.softmax(dim=-1).cpu().tolist()
+                photo_logits = logit_scale * (img_features @ photo_features.T)
+                best_photo_logits = photo_logits.max(dim=-1).values
+                np_logits = logit_scale * (img_features @ non_photo_features.T)
+                pair_probs = torch.sigmoid(np_logits - best_photo_logits.unsqueeze(-1)).cpu().tolist()
+                np_logits_list = np_logits.cpu().tolist()
 
-            for media, row in zip(valid_media, probs):
-                score_map = {cat: round(float(p), 4) for cat, p in zip(CATEGORY_ORDER, row)}
-                photo_prob = float(score_map["photo"])
-                enabled_scores = {cat: float(score_map[cat]) for cat in categories if cat in score_map}
+            for media, p_row, l_row in zip(valid_media, pair_probs, np_logits_list):
+                pair_scores = {cat: float(p) for cat, p in zip(NON_PHOTO_ORDER, p_row)}
+                cat_logits = {cat: float(lv) for cat, lv in zip(NON_PHOTO_ORDER, l_row)}
+
+                enabled_scores = {cat: pair_scores[cat] for cat in categories if cat in pair_scores}
                 if not enabled_scores:
                     continue
-                non_photo_prob = sum(enabled_scores.values())
-                best_cat, best_prob = max(enabled_scores.items(), key=lambda kv: kv[1])
 
-                # Sicherheitsregel: echte WhatsApp-Fotos ohne EXIF nicht fälschlich aussortieren
-                if non_photo_prob >= threshold and photo_prob < 0.45 and best_prob >= 0.25:
+                overall_best_cat = max(cat_logits.items(), key=lambda kv: kv[1])[0]
+                best_cat, confidence = max(enabled_scores.items(), key=lambda kv: kv[1])
+
+                # Verhindert Fehlzuordnung (z.B. klares Dokument als Meme), falls beste Kategorie deaktiviert ist
+                if (
+                    overall_best_cat not in categories
+                    and (cat_logits[overall_best_cat] - cat_logits[best_cat]) > 1.0
+                ):
+                    continue
+
+                if confidence >= threshold:
+                    score_map = {
+                        "photo": round(1.0 - confidence, 4),
+                        **{cat: round(pair_scores[cat], 4) for cat in NON_PHOTO_ORDER},
+                    }
                     results.append(
                         MemeResult(
                             path=media.source_path,
                             category=best_cat,
-                            confidence=round(non_photo_prob, 4),
+                            confidence=round(confidence, 4),
                             reason=f"clip:{best_cat}",
                             backend=f"clip:{active_model_name}",
                             scores=score_map,
@@ -384,7 +412,7 @@ def _clip_available() -> bool:
 def detect_non_photos(
     files: list[MediaFile],
     backend: str = "auto",
-    threshold: float = 0.60,
+    threshold: float = 0.65,
     categories: Iterable[str] | None = None,
     clip_model: str | None = None,
     progress: Callable[[int, str], None] | None = None,

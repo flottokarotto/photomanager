@@ -12,6 +12,7 @@ from photomanager.metadata import extract_metadata_batch
 from photomanager.models import (
     ActionType,
     CollisionStyle,
+    DuplicateAction,
     MediaType,
     MemeResult,
     PlanItem,
@@ -23,6 +24,7 @@ from photomanager.models import (
 from photomanager.organizer import (
     CollisionRegistry,
     build_filename,
+    remove_empty_directories,
     render_target_dir,
     transfer_file,
 )
@@ -61,6 +63,21 @@ def _norm_key(path: Path) -> str:
 def _write_json(path: Path, payload: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
+
+
+def _collect_planned_removed_files(summary: RunSummary, mode: TransferMode) -> set[str]:
+    """Liefert normalisierte Quellpfade, die beim Dry-Run entfernt/verschoben würden."""
+    removed: set[str] = set()
+    for item in summary.items:
+        if item.action in (ActionType.MOVE, ActionType.DELETE_DUPLICATE):
+            removed.add(_norm_key(item.media.source_path))
+        elif mode == TransferMode.MOVE and item.action in (
+            ActionType.QUARANTINE_SIMILAR,
+            ActionType.QUARANTINE_MEME,
+            ActionType.QUARANTINE_DUPLICATE,
+        ):
+            removed.add(_norm_key(item.media.source_path))
+    return removed
 
 
 def _run_quarantine_only(config: SortConfig, summary: RunSummary, show_progress: bool) -> RunSummary:
@@ -232,6 +249,21 @@ def _run_quarantine_only(config: SortConfig, summary: RunSummary, show_progress:
                 },
             )
 
+    if config.remove_empty_dirs:
+        planned_removed = (
+            _collect_planned_removed_files(summary, config.mode) if config.dry_run else None
+        )
+        removed_dirs = remove_empty_directories(
+            roots=config.sources,
+            dest=config.dest,
+            exclude_dest=False,
+            excluded_dir_names={"_quarantine", "_similar", "_duplicates"},
+            dry_run=config.dry_run,
+            planned_removed_files=planned_removed,
+        )
+        summary.removed_empty_dirs = removed_dirs
+        summary.empty_dirs_removed = len(removed_dirs)
+
     if config.report_path is not None:
         _write_json(config.report_path, summary.to_dict())
 
@@ -260,6 +292,17 @@ def run_pipeline(config: SortConfig) -> RunSummary:
     summary.videos_found = sum(1 for m in scanned if m.media_type == MediaType.VIDEO)
 
     if not scanned:
+        if config.remove_empty_dirs:
+            removed_dirs = remove_empty_directories(
+                roots=config.sources,
+                dest=config.dest,
+                exclude_dest=True,
+                dry_run=config.dry_run,
+            )
+            summary.removed_empty_dirs = removed_dirs
+            summary.empty_dirs_removed = len(removed_dirs)
+        if config.report_path is not None:
+            _write_json(config.report_path, summary.to_dict())
         return summary
 
     # 2. Exakte Duplikaterkennung (Czkawka dup oder multithreaded SHA-256)
@@ -440,8 +483,14 @@ def run_pipeline(config: SortConfig) -> RunSummary:
         summary.items.append(item)
 
     # 7. Atomaren Transfer ausführen (außer bei Dry-Run)
+    transferred_dest_map: dict[str, Path] = {}
+    planned_key_set: set[str] = {_norm_key(i.media.source_path) for i in planned_transfers}
+    failed_transfer_keys: set[str] = set()
+
     if config.dry_run:
         for item in planned_transfers:
+            assert item.dest_path is not None
+            transferred_dest_map[_norm_key(item.media.source_path)] = item.dest_path
             if item.collision_renamed:
                 summary.collisions_resolved += 1
             if item.action == ActionType.QUARANTINE_SIMILAR:
@@ -457,6 +506,7 @@ def run_pipeline(config: SortConfig) -> RunSummary:
         try:
             for item in planned_transfers:
                 assert item.dest_path is not None
+                src_key = _norm_key(item.media.source_path)
                 try:
                     final_path, was_renamed, dup_of = transfer_file(
                         src=item.media.source_path,
@@ -472,22 +522,26 @@ def run_pipeline(config: SortConfig) -> RunSummary:
                         item.duplicate_of = dup_of
                         item.collision_renamed = False
                         summary.exact_duplicates += 1
+                        if dup_of is not None:
+                            transferred_dest_map[src_key] = dup_of
                     else:
                         item.dest_path = final_path
                         item.collision_renamed = item.collision_renamed or was_renamed
+                        transferred_dest_map[src_key] = final_path
                         if item.collision_renamed:
                             summary.collisions_resolved += 1
                         if item.action == ActionType.QUARANTINE_SIMILAR:
                             summary.similar_quarantined += 1
                         elif item.action == ActionType.QUARANTINE_MEME:
                             summary.memes_quarantined += 1
-                            mr = meme_flagged.get(_norm_key(item.media.source_path))
+                            mr = meme_flagged.get(src_key)
                             if mr is not None:
                                 mr.dest_path = final_path
                         summary.transferred += 1
                 except Exception as exc:
                     item.action = ActionType.ERROR
                     item.error = f"Transferfehler: {exc}"
+                    failed_transfer_keys.add(src_key)
                     summary.errors += 1
                 finally:
                     if pbar:
@@ -495,6 +549,132 @@ def run_pipeline(config: SortConfig) -> RunSummary:
         finally:
             _close_progress(pbar)
 
+    # 7b. Nachbearbeitung exakter Duplikate (erst NACH erfolgreichem Keeper-Transfer!)
+    if config.duplicate_action != DuplicateAction.SKIP:
+        dup_candidates = [i for i in summary.items if i.action == ActionType.SKIP_DUPLICATE]
+        if config.duplicate_action == DuplicateAction.QUARANTINE:
+            pbar = _make_progress(len(dup_candidates), "Duplikate", show_progress)
+            try:
+                for item in dup_candidates:
+                    try:
+                        filename = build_filename(
+                            item.media,
+                            rename_pattern=None,
+                            lowercase_ext=config.lowercase_ext,
+                        )
+                        desired = config.dest / "_duplicates" / filename
+                        final_path, was_renamed, _dup_of = registry.resolve_target(
+                            media=item.media,
+                            desired_path=desired,
+                            style=config.collision_style,
+                            allow_duplicate_skip=False,
+                        )
+                        assert final_path is not None
+                        if config.dry_run:
+                            item.action = ActionType.QUARANTINE_DUPLICATE
+                            item.dest_path = final_path
+                            item.collision_renamed = was_renamed
+                            if was_renamed:
+                                summary.collisions_resolved += 1
+                            summary.duplicates_quarantined += 1
+                            summary.transferred += 1
+                        else:
+                            actual_path, tx_renamed, _ = transfer_file(
+                                src=item.media.source_path,
+                                dest=final_path,
+                                mode=config.mode,
+                                registry=registry,
+                                media=item.media,
+                                style=config.collision_style,
+                                allow_duplicate_skip=False,
+                            )
+                            assert actual_path is not None
+                            item.action = ActionType.QUARANTINE_DUPLICATE
+                            item.dest_path = actual_path
+                            item.collision_renamed = was_renamed or tx_renamed
+                            if item.collision_renamed:
+                                summary.collisions_resolved += 1
+                            summary.duplicates_quarantined += 1
+                            summary.transferred += 1
+                    except Exception as exc:
+                        item.action = ActionType.ERROR
+                        item.error = f"Fehler bei Duplikat-Quarantäne: {exc}"
+                        summary.errors += 1
+                    finally:
+                        if pbar:
+                            pbar.update(1)
+            finally:
+                _close_progress(pbar)
+        elif config.duplicate_action == DuplicateAction.DELETE:
+            for item in dup_candidates:
+                orig_ref = item.duplicate_of
+                orig_ref_key = _norm_key(orig_ref) if orig_ref is not None else None
+                if orig_ref_key and orig_ref_key in failed_transfer_keys:
+                    item.action = ActionType.ERROR
+                    item.error = (
+                        f"Duplikat nicht gelöscht: Transfer des Originals fehlgeschlagen ({orig_ref})."
+                    )
+                    summary.errors += 1
+                    continue
+
+                ref = transferred_dest_map.get(orig_ref_key) if orig_ref_key else None
+                if ref is None:
+                    ref = orig_ref
+
+                if ref is None or _norm_key(ref) == _norm_key(item.media.source_path):
+                    item.action = ActionType.ERROR
+                    item.error = "Duplikat nicht gelöscht: keine gültige Referenzdatei vorhanden."
+                    summary.errors += 1
+                    continue
+
+                if config.dry_run:
+                    check_target = orig_ref if (orig_ref_key in planned_key_set) else ref
+                    try:
+                        valid = (
+                            check_target is not None
+                            and check_target.exists()
+                            and check_target.is_file()
+                            and check_target.stat().st_size == item.media.size
+                        )
+                    except OSError:
+                        valid = False
+                    if not valid:
+                        item.action = ActionType.ERROR
+                        item.error = (
+                            f"Duplikat würde nicht gelöscht: Referenzprüfung fehlgeschlagen ({check_target})."
+                        )
+                        summary.errors += 1
+                        continue
+                    item.action = ActionType.DELETE_DUPLICATE
+                    item.duplicate_of = ref
+                    summary.duplicates_deleted += 1
+                else:
+                    try:
+                        ref_ok = (
+                            ref.exists()
+                            and ref.is_file()
+                            and ref.stat().st_size == item.media.size
+                        )
+                    except OSError:
+                        ref_ok = False
+                    if not ref_ok:
+                        item.action = ActionType.ERROR
+                        item.error = (
+                            f"Duplikat nicht gelöscht: Referenzdatei fehlt oder Größe weicht ab ({ref})."
+                        )
+                        summary.errors += 1
+                        continue
+                    try:
+                        item.media.source_path.unlink()
+                        item.action = ActionType.DELETE_DUPLICATE
+                        item.duplicate_of = ref
+                        summary.duplicates_deleted += 1
+                    except OSError as exc:
+                        item.action = ActionType.ERROR
+                        item.error = f"Löschfehler für Duplikat: {exc}"
+                        summary.errors += 1
+
+    if not config.dry_run:
         # Bericht über ähnliche Bilder schreiben
         if config.detect_similar and (config.similar_report_path or summary.similar_group_list):
             sim_path = config.similar_report_path or (config.dest / "similar_images_report.json")
@@ -524,7 +704,23 @@ def run_pipeline(config: SortConfig) -> RunSummary:
                 },
             )
 
-    # 8. Optionalen vollständigen JSON-Bericht schreiben
+    # 8. Optional leere Unterverzeichnisse entfernen
+    if config.remove_empty_dirs:
+        planned_removed = (
+            _collect_planned_removed_files(summary, config.mode) if config.dry_run else None
+        )
+        removed_dirs = remove_empty_directories(
+            roots=config.sources,
+            dest=config.dest,
+            exclude_dest=True,
+            excluded_dir_names=None,
+            dry_run=config.dry_run,
+            planned_removed_files=planned_removed,
+        )
+        summary.removed_empty_dirs = removed_dirs
+        summary.empty_dirs_removed = len(removed_dirs)
+
+    # 9. Optionalen vollständigen JSON-Bericht schreiben
     if config.report_path is not None:
         _write_json(config.report_path, summary.to_dict())
 
