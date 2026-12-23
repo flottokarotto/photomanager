@@ -115,7 +115,7 @@ class TestScanner(unittest.TestCase):
             files_all, ignored_all = scan_sources([src], dest, skip_live_photos=False)
             self.assertEqual(len(files_all), 5)
             self.assertEqual(ignored_all, 0)
-            qt_entry = next(f for f in files_all if f.source_path == qt_live)
+            qt_entry = next(f for f in files_all if f.source_path.name == qt_live.name)
             self.assertEqual(qt_entry.media_type, MediaType.VIDEO)
 
 

@@ -218,12 +218,13 @@ class TestCLIEndToEnd(unittest.TestCase):
                     f1_sim, format="JPEG", quality=78
                 )
 
-            # Kleines Video (falls ffmpeg vorhanden, echtes MP4; sonst Fake-Video)
+            # Small video (real MP4 when ffmpeg is available; otherwise fake bytes)
             vid = src1 / "VID_20240506_120000.mp4"
-            if subprocess.run(["where", "ffmpeg"], capture_output=True).returncode == 0:
+            ffmpeg_exe = find_executable("ffmpeg")
+            if ffmpeg_exe:
                 subprocess.run(
                     [
-                        "ffmpeg",
+                        ffmpeg_exe,
                         "-y",
                         "-f",
                         "lavfi",

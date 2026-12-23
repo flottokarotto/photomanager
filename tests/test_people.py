@@ -33,6 +33,17 @@ def _mf(path: Path, taken_at: datetime | None = None) -> MediaFile:
     )
 
 
+def _fake_ort_module(session_cls):
+    from types import SimpleNamespace
+
+    return SimpleNamespace(
+        SessionOptions=lambda: SimpleNamespace(),
+        GraphOptimizationLevel=SimpleNamespace(ORT_ENABLE_ALL=99),
+        ExecutionMode=SimpleNamespace(ORT_SEQUENTIAL=0),
+        InferenceSession=session_cls,
+    )
+
+
 class TestPeople(unittest.TestCase):
     def test_render_target_dir_type_override(self) -> None:
         dest = Path("D:/Out")
@@ -172,9 +183,12 @@ class TestPeople(unittest.TestCase):
                     self.last_shape = inputs["images"].shape
                     return scores, boxes
 
+            import sys
+
             with (
                 patch("photomanager.people._ensure_ssdlite320_onnx", return_value=root / "dummy.onnx"),
-                patch("onnxruntime.InferenceSession", _FakeSession),
+                patch("photomanager.people._onnx_available", return_value=True),
+                patch.dict(sys.modules, {"onnxruntime": _fake_ort_module(_FakeSession)}),
             ):
                 found, used = detect_people(
                     [_mf(below), _mf(tiny), _mf(person)],
@@ -255,9 +269,12 @@ class TestPeople(unittest.TestCase):
                 def run(self, _outputs, _inputs):
                     return p_scores, a_scores, boxes
 
+            import sys
+
             with (
                 patch("photomanager.people._ensure_ssdlite320_onnx", return_value=root / "dummy.onnx"),
-                patch("onnxruntime.InferenceSession", _FakeSession3),
+                patch("photomanager.people._onnx_available", return_value=True),
+                patch.dict(sys.modules, {"onnxruntime": _fake_ort_module(_FakeSession3)}),
             ):
                 found_only_p, _ = detect_people(
                     [_mf(person), _mf(cat), _mf(car)],
@@ -369,6 +386,8 @@ class TestPeople(unittest.TestCase):
                 def run(self, _outputs, _inputs):
                     return [fake_imf]
 
+            import sys
+
             with (
                 patch(
                     "photomanager.people._ensure_people_clip_onnx_assets",
@@ -378,7 +397,7 @@ class TestPeople(unittest.TestCase):
                     "photomanager.people._onnx_gpu_providers",
                     return_value=["DmlExecutionProvider"],
                 ),
-                patch("onnxruntime.InferenceSession", _FakeClipSess),
+                patch.dict(sys.modules, {"onnxruntime": _fake_ort_module(_FakeClipSess)}),
             ):
                 found, used = _detect_with_clip_onnx(
                     [_mf(face), _mf(hand_obj), _mf(hand_cat)],

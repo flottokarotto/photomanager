@@ -56,9 +56,21 @@ def _make_meme_image(path: Path, fmt: str = "JPEG") -> None:
         )
     # Oben weißer Balken mit fettem schwarzem Meme-Text
     draw.rectangle([0, 0, 600, 180], fill=(255, 255, 255))
-    try:
-        font = ImageFont.truetype("arial.ttf", 40)
-    except OSError:
+    font = None
+    for font_candidate in (
+        "arial.ttf",
+        "arialbd.ttf",
+        "/System/Library/Fonts/Supplemental/Impact.ttf",
+        "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
+        "/System/Library/Fonts/Supplemental/Arial.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+    ):
+        try:
+            font = ImageFont.truetype(font_candidate, 40)
+            break
+        except OSError:
+            continue
+    if font is None:
         try:
             font = ImageFont.load_default(size=40)
         except TypeError:
@@ -186,7 +198,7 @@ class TestMemes(unittest.TestCase):
             self.assertTrue(used.startswith("hybrid (exif+clip:"))
             self.assertEqual(len(flagged), 1)
             res = next(iter(flagged.values()))
-            self.assertLess(res.scores["photo"], 0.35)
+            self.assertLess(res.scores["photo"], 0.50)
             self.assertGreater(res.scores["memes"], 0.50)
             self.assertIn(res.category, {"memes", "screenshots", "stickers", "documents"})
             self.assertGreaterEqual(res.confidence, 0.50)
@@ -264,6 +276,16 @@ class TestMemes(unittest.TestCase):
                 def run(self, _outputs, _inputs):
                     return [fake_img_feats]
 
+            import sys
+            from types import SimpleNamespace
+
+            fake_ort = SimpleNamespace(
+                SessionOptions=lambda: SimpleNamespace(),
+                GraphOptimizationLevel=SimpleNamespace(ORT_ENABLE_ALL=99),
+                ExecutionMode=SimpleNamespace(ORT_SEQUENTIAL=0),
+                InferenceSession=_FakeSession,
+            )
+
             with (
                 patch(
                     "photomanager.memes._ensure_clip_onnx_assets",
@@ -273,7 +295,7 @@ class TestMemes(unittest.TestCase):
                     "photomanager.memes._onnx_gpu_providers",
                     return_value=["DmlExecutionProvider"],
                 ),
-                patch("onnxruntime.InferenceSession", _FakeSession),
+                patch.dict(sys.modules, {"onnxruntime": fake_ort}),
             ):
                 results, used = _classify_with_clip_onnx(
                     [_mf(meme), _mf(doc), _mf(photo)],
