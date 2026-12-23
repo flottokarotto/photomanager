@@ -1,169 +1,194 @@
 # photomanager
 
-Ein robustes Python-CLI-Tool, das mehrere Ordner rekursiv einliest, **exakte Duplikate** zuverlässig entfernt, **ähnliche Bilder optional erkennt** und alle Bilder und Videos mit **striktem, atomarem Kollisionsschutz** in eine neue Ordnerstruktur sortiert.
+A robust Python CLI tool that recursively scans multiple folders, reliably removes **exact duplicates**, optionally detects **similar images** and **non-photos (memes, screenshots, stickers, documents)**, and sorts all images and videos into a clean folder structure with **strict, atomic collision protection**.
 
-Funktioniert sofort ohne externe Zusatztools (Pillow EXIF + `ffprobe` + integriertes pHash/dHash + BK-Tree), bindet aber **ExifTool** und **Czkawka (`czkawka_cli`)** automatisch ein, sobald sie installiert sind.
+Works out of the box without any external dependencies (Pillow EXIF + `ffprobe` + built-in pHash/dHash + BK-Tree), and automatically leverages **ExifTool** and **Czkawka (`czkawka_cli`)** when installed.
+
+## Output Layout
+
+By default (`--structure type/YYYY/MM`), sorted media is cleanly separated from quarantine and duplicate folders so you can easily process `images/` or `videos/` recursively afterwards:
+
+```text
+dest/
+├── images/
+│   ├── 2023/04/...
+│   └── Unknown_Date/...
+├── videos/
+│   ├── 2024/05/...
+│   └── Unknown_Date/...
+├── _quarantine/      (memes, screenshots, stickers, documents)
+├── _similar/         (group_0001, group_0002, ...)
+└── _duplicates/      (when using --duplicate-action quarantine)
+```
 
 ## Features
 
-- **Multi-Ordner-Scan**: Rekursives Einlesen beliebig vieler Quellordner; überlappende Quellen und ein Zielordner innerhalb einer Quelle werden automatisch ausgeschlossen. OS-Dateimüll (`._*`, `Thumbs.db`, `desktop.ini`, `.DS_Store`) wird ignoriert.
-- **Zweistufige exakte Deduplizierung**: Dateigröße → Teil-Hash (erste + letzte 64 KiB) → vollständiger SHA-256. Prüft optional auch bereits vorhandene Dateien im Zielordner (idempotente Wiederholungsruns).
-- **Flexible Metadaten-Extraktion**:
-  - `exiftool` (Batch-Modus über UTF-8-Argfile, falls vorhanden)
-  - `builtin` (Pillow EXIF inkl. SubIFD & Orientation + `ffprobe` für Videos)
-  - Fallback über Dateinamen-Datum (`IMG_20230514_153022`, `IMG-20230514-WA0001`, …) → `mtime` oder `Unknown_Date`
-- **Strikter Kollisionsschutz**:
-  - Case-insensitive Reservierungstabelle (`IMG.JPG` vs. `img.jpg` werden sicher erkannt)
-  - Automatische Suffixe (`counter`: `_1`, `_2`, … oder `hash`: `_<sha8>`)
-  - Atomare Dateioperationen ohne Überschreiben (`O_CREAT | O_EXCL` bei Copy, `os.link` bei Hardlink/Move)
-  - Byte-identische Kollisionen werden als Duplikat übersprungen statt als `_1` kopiert
-- **Optionale Ähnlichkeitserkennung für Bilder**:
-  - Integrierter 64-Bit-`phash` (2D-DCT) oder `dhash` mit exakter BK-Tree-Hamming-Suche (optional beschleunigt durch `numpy`)
-  - Optionales `czkawka_cli`-Backend
-  - Automatische Keeper-Auswahl (höchste Auflösung → Dateigröße → echtes EXIF-Datum → Quellpriorität)
-  - Aktionen: `report` (nur JSON-Bericht), `quarantine` (in `_similar/group_XXXX/`), `skip` (überspringen)
+- **Multi-folder recursive scanning**: Accepts any number of source directories (or reads them from text files via `--sources-file`). Automatically excludes overlapping sources, destination folders placed inside a source, and OS junk files (`._*`, `Thumbs.db`, `desktop.ini`, `.DS_Store`). Includes `.heic`/`.heif`, RAW formats, and Apple Live Photo `.qt` clips.
+- **Exact deduplication**: Two-stage detection via file size → partial hash (first + last 64 KiB) → full SHA-256 (or BLAKE3 via `czkawka_cli dup`). Optionally checks against existing files in the destination folder for idempotent re-runs. Supports `skip`, `quarantine` (`_duplicates/`), or safe reference-verified `delete`.
+- **Flexible metadata extraction**:
+  - `hybrid` (default when ExifTool is installed): fast in-process Pillow EXIF for standard image formats + batched `exiftool` (`-@ argfile`) for videos, RAW/HEIC files, and images missing Pillow EXIF.
+  - `exiftool`: full ExifTool batch extraction.
+  - `builtin`: Pillow EXIF (including SubIFD & orientation) + `ffprobe` for videos.
+  - Filename date fallback (`IMG_20230514_153022`, `IMG-20230514-WA0001`, …) → `mtime` or `Unknown_Date`.
+- **Strict collision protection**:
+  - Case-insensitive reservation registry (safely catches `IMG.JPG` vs. `img.jpg` on Windows/macOS).
+  - Automatic suffixes (`counter`: `_1`, `_2`, … or `hash`: `_<sha8>`).
+  - Atomic, non-overwriting file operations (`O_CREAT | O_EXCL` on copy, `os.link` on hardlink/move with safe cross-device fallback).
+  - Byte-identical collisions are treated as exact duplicates rather than renamed to `_1`.
+- **Optional similar image detection (`--detect-similar`)**:
+  - Uses `czkawka_cli image` (Rust, multithreaded, disk-cached) when installed, or built-in 64-bit `phash` (2D-DCT) / `dhash` with exact BK-Tree Hamming search (optionally accelerated with `numpy`).
+  - Automatic keeper selection (highest resolution → largest file size → true EXIF date → source order priority).
+  - Actions: `report` (JSON report only), `quarantine` (`_similar/group_XXXX/`), or `skip`.
+- **Optional hybrid meme/screenshot/sticker quarantine (`--quarantine-memes` / `--quarantine-only`)**:
+  - **Stage 1**: Real camera EXIF (`Make`/`Model` + exposure/aperture/ISO/focal length) fast-passes genuine camera photos.
+  - **Stage 2**: Fast deterministic rules (`Screenshot_*`, `Bildschirmfoto*`, animated GIF/WebP, small transparent sticker assets, explicit meme filenames).
+  - **Stage 3**: Local offline **OpenCLIP** (`MobileCLIP-S1`) zero-shot classification using pairwise 2-way scoring against portrait, pet, and scene photo sub-prototypes, with a fast Pillow + NumPy visual heuristic fallback (`--meme-backend heuristic`).
+- **Safe empty-directory cleanup (`--remove-empty-dirs`)**: Bottom-up pruning via `rmdir()` that protects source roots, the destination folder, and quarantine folders.
 
-## Sweet-Spot-Architektur
+## Sweet-Spot Hybrid Architecture
 
-Im Standardmodus (`auto`) kombiniert `photomanager` automatisch die schnellsten Werkzeuge:
+In default `auto` mode, `photomanager` automatically combines the fastest available backends:
 
-1. **Exakte Duplikate (`czkawka_cli dup`)**: Rust, Multithreading, BLAKE3 + Disk-Cache (Fallback: paralleles Python-SHA-256).
-2. **Metadaten (`hybrid`)**: Blitzschnelles In-Process-Pillow-EXIF für Standard-JPEGs/PNGs/TIFFs/WebPs + gebündeltes `exiftool` (`-@ argfile`) für alle Videos, RAW/HEIC-Dateien und Bilder ohne Pillow-EXIF (Fallback: Pillow + `ffprobe`).
-3. **Ähnliche Bilder (`czkawka_cli image`)**: Rust, Multithreading, 64-Bit-Perceptual-Hash + Disk-Cache (Fallback: paralleles Pillow-`pHash`/`dHash` + BK-Tree).
-4. **Sortierung & Kollisionsschutz (Python)**: Atomares Kopieren/Verschieben ohne Überschreiben, Windows-sichere case-insensitive Kollisionsauflösung, Dry-Run und JSON-Berichte.
-5. **Optionale Meme-/Screenshot-/Sticker-Quarantäne (`--quarantine-memes` / `--quarantine-only`)**:
-   - **Stufe 1**: Echtes Kamera-EXIF (`Make`/`Model` + Belichtungszeit/Blende/ISO/Brennweite) wird sofort als Foto durchgewunken.
-   - **Stufe 2**: Eindeutige Regeln (`Screenshot_*`, `Bildschirmfoto*`, animierte GIF/WebP, kleine transparente Sticker).
-   - **Stufe 3**: Lokales, offline laufendes **OpenCLIP**-Modell (`--meme-backend auto|clip`) für unklare Bilder (z. B. WhatsApp ohne EXIF), mit schnellem Pillow+NumPy-Heuristik-Fallback (`--meme-backend heuristic`).
+1. **Exact duplicates (`czkawka_cli dup`)**: Rust, multithreaded, BLAKE3 + disk cache (fallback: multithreaded Python SHA-256).
+2. **Metadata (`hybrid`)**: In-process Pillow EXIF for standard JPEGs/PNGs/TIFFs/WebPs + batched `exiftool` for videos, RAW/HEIC, and missing EXIF (fallback: Pillow + `ffprobe`).
+3. **Similar images (`czkawka_cli image`)**: Rust, multithreaded, 64-bit perceptual hash + `Lanczos3` + disk cache (fallback: multithreaded Pillow `pHash`/`dHash` + BK-Tree).
+4. **Non-photo quarantine (`hybrid`)**: Camera-EXIF fast-pass + deterministic rules + local OpenCLIP (`MobileCLIP-S1`) batched on CPU (fallback: Pillow + NumPy visual heuristic).
+5. **Sorting & collision protection (Python)**: Atomic non-overwriting transfers, case-insensitive collision handling, dry-run simulation, and structured JSON reports.
 
-Die jeweils genutzten Backends werden am Ende jedes Laufs sowie im JSON-Bericht unter `"backends"` ausgegeben.
+The active backends are printed at the end of every run and recorded under `"backends"` in the JSON report.
 
 ## Installation
 
 ```powershell
-# Empfohlene externe Tools unter Windows (Sweet-Spot)
+# Recommended external tools on Windows (Sweet-Spot backends)
 winget install --id OliverBetz.ExifTool --source winget
 winget install --id qarmin.czkawka.cli --source winget
 
-# Im Projektverzeichnis
+# Install from the repository directory
 python -m pip install -e .
 
-# Mit optionalen Extras (Fortschrittsbalken, HEIC, schnellerer DCT via NumPy, lokale CLIP-Meme-Erkennung)
+# With optional extras (progress bars, HEIC decoding, NumPy DCT speedup, local CLIP classifier)
 python -m pip install -e ".[progress,heif,fast,ai]"
 ```
 
-### Optionale externe Tools
+### Optional External Tools
 
-| Tool | Nutzen | Verhalten ohne Installation |
+| Tool | Purpose | Fallback when not installed |
 | --- | --- | --- |
-| **ExifTool** (`OliverBetz.ExifTool`) | Umfassendste EXIF/XMP/QuickTime-Metadaten (inkl. RAW & Videos im Batch) | Automatischer Fallback auf Pillow EXIF + `ffprobe` |
-| **Czkawka** (`qarmin.czkawka.cli` / `windows_czkawka_cli`) | Sehr schnelle exakte & visuelle Duplikatsuche in Rust (Multithreading + Cache) | Automatischer Fallback auf paralleles SHA-256 / pHash |
-| **FFmpeg / ffprobe** | Video-Metadaten im `builtin`-Modus | Fallback auf Dateinamen-Datum / `mtime` |
+| **ExifTool** (`OliverBetz.ExifTool`) | Comprehensive EXIF/XMP/QuickTime metadata (incl. RAW & videos in batch mode) | Automatic fallback to Pillow EXIF + `ffprobe` |
+| **Czkawka** (`qarmin.czkawka.cli` / `windows_czkawka_cli`) | Very fast exact & visual duplicate detection in Rust (multithreaded + cache) | Automatic fallback to multithreaded SHA-256 / pHash |
+| **FFmpeg / ffprobe** | Video metadata in `builtin` mode | Fallback to filename date / `mtime` |
 
-## Beispiele
+## Usage Examples
 
-### 1. Probelauf (Dry-Run)
+### 1. Dry-run preview
 ```powershell
-photomanager "D:\Fotos_Alt" "D:\Handy_Backup" -o "D:\Sortiert" --dry-run
+photomanager "D:\Photos_Old" "D:\Phone_Backup" -o "D:\Sorted" --dry-run
 ```
 
-### 2. Sicher kopieren nach Jahr/Monat/Tag
+### 2. Copy into year/month/day structure
 ```powershell
-photomanager "D:\Fotos_Alt" "D:\Handy_Backup" -o "D:\Sortiert" --structure YYYY/MM/DD
+photomanager "D:\Photos_Old" "D:\Phone_Backup" -o "D:\Sorted" --structure YYYY/MM/DD
 ```
 
-### 3. Nach Medientyp und Datum trennen + Dateien umbenennen
+### 3. Rename files while sorting
 ```powershell
-photomanager "D:\Import" -o "D:\Sortiert" --structure type/YYYY/MM --rename-pattern "{date}_{time}_{stem}" --lowercase-ext
+photomanager "D:\Import" -o "D:\Sorted" --structure type/YYYY/MM --rename-pattern "{date}_{time}_{stem}" --lowercase-ext
 ```
 
-### 4. Ähnliche Bilder erkennen & Nicht-Keeper in Quarantäne verschieben
+### 4. Detect similar images and quarantine non-keepers
 ```powershell
-photomanager "D:\Fotos" -o "D:\Sortiert" --detect-similar --similar-action quarantine --similarity-threshold 8
+photomanager "D:\Photos" -o "D:\Sorted" --detect-similar --similar-action quarantine --similarity-threshold 8
 ```
 
-### 5. Hash-basierter Kollisionsschutz + JSON-Bericht
+### 5. Hash-based collision suffixes + full JSON report
 ```powershell
-photomanager "D:\Quelle1" "D:\Quelle2" -o "D:\Sortiert" --collision-style hash --report "D:\Sortiert\sort_report.json"
+photomanager "D:\Source1" "D:\Source2" -o "D:\Sorted" --collision-style hash --report "D:\Sorted\report.json"
 ```
 
-### 6. Verschieben statt kopieren (inkl. Umgang mit exakten Duplikaten)
+### 6. Move files, handle exact duplicates, and remove empty directories
 ```powershell
-# Duplikate sicher in D:\Sortiert\_duplicates\ sammeln
-photomanager "D:\Eingang" -o "D:\Sortiert" --mode move --duplicate-action quarantine
+# Move duplicates into D:\Sorted\_duplicates\
+photomanager "D:\Inbox" -o "D:\Sorted" --mode move --duplicate-action quarantine --remove-empty-dirs
 
-# Oder nach erfolgreicher Referenzprüfung sicher aus den Quellen löschen (inkl. leerer Unterordner)
-photomanager "D:\Eingang" -o "D:\Sortiert" --mode move --duplicate-action delete --remove-empty-dirs
+# Or safely delete exact duplicates after verifying the surviving keeper on disk
+photomanager "D:\Inbox" -o "D:\Sorted" --mode move --duplicate-action delete --remove-empty-dirs
 ```
 
-### 7. Memes, Screenshots & Sticker direkt beim Sortieren in Quarantäne legen
+### 7. Quarantine memes, screenshots, stickers (and optionally documents/QR codes) during sorting
 ```powershell
-photomanager "D:\Import" -o "D:\Sortiert" --quarantine-memes --detect-similar --similar-action quarantine
+photomanager "D:\Import" -o "D:\Sorted" --mode move --detect-similar --similar-action quarantine --quarantine-memes
 ```
 
-### 8. Bereits sortierten Ordner nachträglich aufräumen (`--quarantine-only`)
-```powershell
-# Erst simulieren (Dry-Run)
-photomanager "D:\sortiert" --quarantine-only --mode move --dry-run
+Add `--meme-categories memes,screenshots,stickers,documents` to also quarantine scanned documents, receipts, slides, and QR codes.
 
-# Danach echte Memes/Screenshots/Sticker nach D:\sortiert\_quarantine\<kategorie>\ verschieben
-photomanager "D:\sortiert" --quarantine-only --mode move
+### 8. Clean up an already sorted folder in place (`--quarantine-only`)
+```powershell
+# Preview first (dry-run)
+photomanager "D:\Sorted" --quarantine-only --mode move --dry-run
+
+# Move detected non-photos into D:\Sorted\_quarantine\<category>\
+photomanager "D:\Sorted" --quarantine-only --mode move
 ```
 
-### 9. Quellordner aus einer Textdatei lesen (`--sources-file`)
-Inhalt von `quellen.txt`:
+### 9. Read source paths from a text file (`--sources-file`)
+Example `sources.txt`:
 ```text
-# Alte Foto-Archive (Leerzeilen, # Kommentare und Anführungszeichen sind erlaubt)
-"D:\Mein Urlaub\2022"
-D:\Handy_Backup
+# Blank lines, # comments, and surrounding quotes are supported
+"D:\My Vacation\2022"
+D:\Phone_Backup
 ```
-Aufruf:
+Run:
 ```powershell
-photomanager --sources-file quellen.txt -o "D:\Sortiert" --detect-similar --similar-action quarantine --quarantine-memes
+photomanager --sources-file sources.txt -o "D:\Sorted" --mode move --detect-similar --similar-action quarantine --quarantine-memes
 ```
 
-## Wichtige CLI-Optionen
+## CLI Options
 
-| Option | Beschreibung | Standard |
+| Option | Description | Default |
 | --- | --- | --- |
-| `sources...` | Ein oder mehrere Quellordner (rekursiv) | *(optional mit `-i`)* |
-| `-i, --sources-file` | Textdatei mit Quellpfaden (ein Pfad pro Zeile, `#` Kommentare, Anführungszeichen erlaubt; mehrfach angebbar) | *(keine)* |
-| `-o, --dest` | Zielordner | *(Pflicht)* |
-| `--mode` | `copy`, `move` oder `hardlink` | `copy` |
-| `--structure` | Preset (`type/YYYY/MM` → `images/` & `videos/`, `type/YYYY/MM/DD`, `YYYY/MM`, `YYYY/MM/DD`, `YYYY/MM/type`) oder Template (`{year}`, `{month}`, `{day}`, `{type}`, `{camera}`, `{ext}`) | `type/YYYY/MM` |
-| `--rename-pattern` | Muster ohne Endung (`{date}`, `{time}`, `{stem}`, `{camera}`) | *(Originalname)* |
-| `--lowercase-ext` | Dateiendungen auf Kleinbuchstaben setzen | `aus` |
-| `--collision-style` | `counter` (`_1`, `_2`) oder `hash` (`_<sha8>`) | `counter` |
-| `--date-fallback` | `mtime` oder `unknown` (`Unknown_Date`) | `mtime` |
-| `--dedup-backend` | `auto`, `czkawka` (Rust/BLAKE3) oder `builtin` (SHA-256) | `auto` |
-| `--metadata-backend` | `auto`, `hybrid` (Pillow+ExifTool), `exiftool` oder `builtin` | `auto` |
-| `--exiftool-path` | Eigener Pfad zu `exiftool` | `PATH` |
-| `--no-check-dest` | Bestehende Zieldateien nicht auf Duplikate prüfen | `aus` |
-| `--duplicate-action` | `skip` (bleiben in Quelle), `quarantine` (`_duplicates/`) oder `delete` (nach Referenzprüfung) | `skip` |
-| `--detect-similar` | Optionale Ähnlichkeitserkennung aktivieren | `aus` |
-| `--similar-backend` | `auto`, `czkawka` oder `builtin` | `auto` |
-| `--czkawka-path` | Eigener Pfad zu `czkawka_cli` | `PATH` |
-| `--hash-algo` | `phash` oder `dhash` | `phash` |
-| `--similarity-threshold` | Max. Hamming-Distanz (`0–64`) | `8` |
-| `--similar-action` | `report`, `quarantine` oder `skip` | `report` |
-| `--quarantine-memes` | Hybride Meme-/Screenshot-/Sticker-Quarantäne aktivieren | `aus` |
-| `--quarantine-only` | Bereits sortierten Ordner nachträglich bereinigen (ohne neu zu sortieren) | `aus` |
-| `--meme-backend` | `auto` (CLIP falls installiert), `clip` oder `heuristic` | `auto` |
-| `--meme-threshold` | Wahrscheinlichkeitsschwelle (`0.0–1.0`) | `0.65` |
-| `--meme-categories` | Kategorien: `memes,screenshots,stickers,documents` | `memes,screenshots,stickers` |
-| `--meme-action` | `quarantine`, `report` oder `skip` | `quarantine` |
-| `--clip-model` | Eigenes OpenCLIP-Modell (`Name:Pretrained`) | `auto` |
-| `--quarantine-report` | Eigenen Pfad für Quarantäne-JSON | `<dest>/quarantine_report.json` |
-| `--include-ext` / `--exclude-ext` | Endungs-Filter (kommagetrennt) | *(alle Medien)* |
-| `--follow-symlinks` | Symlinks mit Zyklen-Schutz folgen | `aus` |
-| `--remove-empty-dirs` | Leere Unterverzeichnisse in den Quellen entfernen | `aus` |
-| `-n, --dry-run` | Nur simulieren | `aus` |
-| `--report` | Vollständigen JSON-Bericht schreiben | *(kein)* |
-| `--similar-report` | Eigenen Pfad für Ähnlichkeits-JSON | `<dest>/similar_images_report.json` |
-| `--no-progress`, `-v`, `-q` | Fortschritt / ausführliche Ausgabe / leise | `normal` |
+| `sources...` | One or more source directories (scanned recursively) | *(optional with `-i`)* |
+| `-i, --sources-file` | Text file with source paths (one per line; `#` comments & quotes allowed; repeatable) | *(none)* |
+| `-o, --dest` | Destination directory | *(required except `--quarantine-only`)* |
+| `--mode` | `copy`, `move`, or `hardlink` | `copy` |
+| `--structure` | Preset (`type/YYYY/MM`, `type/YYYY/MM/DD`, `YYYY/MM`, `YYYY/MM/DD`, `YYYY/MM/type`) or custom template (`{year}`, `{month}`, `{day}`, `{type}`, `{camera}`, `{ext}`) | `type/YYYY/MM` |
+| `--rename-pattern` | Filename template without extension (`{date}`, `{time}`, `{stem}`, `{camera}`) | *(original name)* |
+| `--lowercase-ext` | Normalize destination file extensions to lowercase | `off` |
+| `--collision-style` | `counter` (`_1`, `_2`, …) or `hash` (`_<sha8>`) | `counter` |
+| `--date-fallback` | Fallback when no EXIF/video/filename date exists: `mtime` or `unknown` (`Unknown_Date`) | `mtime` |
+| `--dedup-backend` | `auto`, `czkawka` (Rust/BLAKE3), or `builtin` (SHA-256) | `auto` |
+| `--metadata-backend` | `auto`, `hybrid` (Pillow + ExifTool), `exiftool`, or `builtin` | `auto` |
+| `--exiftool-path` | Custom path to `exiftool` | `PATH` |
+| `--no-check-dest` | Skip checking existing destination files for duplicates | `off` |
+| `--duplicate-action` | `skip` (leave in source), `quarantine` (`_duplicates/`), or `delete` (after reference check) | `skip` |
+| `--detect-similar` | Enable similar image detection | `off` |
+| `--similar-backend` | `auto`, `czkawka`, or `builtin` | `auto` |
+| `--czkawka-path` | Custom path to `czkawka_cli` / `windows_czkawka_cli` | `PATH` |
+| `--hash-algo` | Built-in perceptual hash: `phash` or `dhash` | `phash` |
+| `--similarity-threshold` | Maximum Hamming distance (`0–64`) | `8` |
+| `--similar-action` | `report`, `quarantine`, or `skip` | `report` |
+| `--quarantine-memes` | Enable hybrid meme/screenshot/sticker quarantine | `off` |
+| `--quarantine-only` | Clean up an already sorted folder without re-sorting real photos/videos | `off` |
+| `--meme-backend` | `auto` (CLIP if installed), `clip`, or `heuristic` | `auto` |
+| `--meme-threshold` | Probability threshold (`0.0–1.0`) | `0.65` |
+| `--meme-categories` | Comma-separated categories: `memes,screenshots,stickers,documents` | `memes,screenshots,stickers` |
+| `--meme-action` | `quarantine`, `report`, or `skip` | `quarantine` |
+| `--clip-model` | Custom OpenCLIP model (`Name:Pretrained`) | `MobileCLIP-S1:datacompdr` |
+| `--quarantine-report` | Custom path for quarantine JSON report | `<dest>/quarantine_report.json` |
+| `--include-ext` / `--exclude-ext` | Comma-separated extension whitelist / blacklist | *(all media)* |
+| `--follow-symlinks` | Follow symbolic links (with cycle protection) | `off` |
+| `--remove-empty-dirs` | Remove empty subdirectories from sources after the run | `off` |
+| `-n, --dry-run` | Simulate only — do not modify files | `off` |
+| `--report` | Write full JSON execution report | *(none)* |
+| `--similar-report` | Custom path for similar-images JSON report | `<dest>/similar_images_report.json` |
+| `--no-progress`, `-v`, `-q` | Disable progress bar / verbose output / quiet mode | `normal` |
 
-## Tests ausführen
+## Running Tests
 
 ```powershell
 python -m unittest discover -s tests -v
 ```
+
+## License
+
+This project is licensed under the [MIT License](LICENSE).
