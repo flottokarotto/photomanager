@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "photomanager"
-version = "0.1.0"
+version = "1.0.0"
 description = "CLI tool to recursively scan, deduplicate, detect similar images and memes, and sort photos and videos with atomic collision protection."
 readme = "README.md"
 license = { text = "MIT" }
