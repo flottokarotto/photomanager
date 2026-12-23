@@ -98,6 +98,7 @@ class PeopleResult:
     person_count: int
     max_box_area: float
     backend: str
+    category: str = "person"
     dest_path: Path | None = None
 
     def to_dict(self) -> dict[str, Any]:
@@ -107,6 +108,7 @@ class PeopleResult:
             "confidence": self.confidence,
             "person_count": self.person_count,
             "max_box_area": self.max_box_area,
+            "category": self.category,
             "backend": self.backend,
         }
 
@@ -197,8 +199,9 @@ class SortConfig:
     split_people: bool = False
     split_people_only: bool = False
     people_backend: str = "auto"
-    people_threshold: float = 0.50
+    people_threshold: float = 0.42
     people_dir: str = "people"
+    include_animals: bool = False
     people_report_path: Path | None = None
     include_ext: set[str] | None = None
     exclude_ext: set[str] | None = None

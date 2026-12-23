@@ -45,6 +45,7 @@ from photomanager.organizer import (
     render_target_dir,
     transfer_file,
 )
+from photomanager.people import _people_gpu_name
 from photomanager.pipeline import PipelineCancelled, run_pipeline
 from photomanager.scanner import classify_media_type
 from photomanager.tools import find_executable
@@ -336,8 +337,9 @@ def _build_config_from_payload(payload: dict[str, Any]) -> SortConfig:
         split_people=bool(payload.get("split_people", False)) or split_people_only,
         split_people_only=split_people_only,
         people_backend=str(payload.get("people_backend", "auto")),
-        people_threshold=max(0.0, min(1.0, float(payload.get("people_threshold", 0.50)))),
+        people_threshold=max(0.0, min(1.0, float(payload.get("people_threshold", 0.42)))),
         people_dir=str(payload.get("people_dir") or "people").strip() or "people",
+        include_animals=bool(payload.get("include_animals", False)),
         skip_live_photos=bool(payload.get("skip_live_photos", True)),
         remove_empty_dirs=bool(payload.get("remove_empty_dirs", False)),
         dry_run=bool(payload.get("dry_run", False)),
@@ -689,6 +691,7 @@ class _RequestHandler(BaseHTTPRequestHandler):
                         "czkawka": bool(find_executable("czkawka_cli")),
                         "ffprobe": bool(find_executable("ffprobe")),
                         "open_clip": _clip_available(),
+                        "people_gpu": _people_gpu_name(),
                     },
                 },
             )

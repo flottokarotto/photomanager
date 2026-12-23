@@ -9,11 +9,15 @@ Stufen:
 
 from __future__ import annotations
 
+import hashlib
+import json
 import os
 import re
 import warnings
 from collections.abc import Callable, Iterable
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import Any
 
 from PIL import Image, ImageOps
 
@@ -43,6 +47,8 @@ DEFAULT_CLIP_PRETRAINED = "datacompdr"
 CLIP_FALLBACK_MODEL = "ViT-B-32"
 CLIP_FALLBACK_PRETRAINED = "laion2b_s34b_b79k"
 CLIP_BATCH_SIZE = 32
+CLIP_ONNX_BATCH_SIZE = 32
+DECODE_WORKERS = min(8, os.cpu_count() or 4)
 
 _SCREENSHOT_NAME_RE = re.compile(
     r"^(screenshot|bildschirmfoto|screen[ _-]?shot|snip|screengrab|capture)(?:[_\-\s\d]|$)",
@@ -285,7 +291,93 @@ def _parse_clip_spec(spec: str | None) -> tuple[str, str]:
     return spec.strip(), DEFAULT_CLIP_PRETRAINED
 
 
-def _load_clip(clip_model: str | None):
+def _onnx_available() -> bool:
+    try:
+        import numpy  # noqa: F401
+        import onnxruntime  # noqa: F401
+
+        return True
+    except ImportError:
+        return False
+
+
+def _onnx_gpu_providers() -> list[str]:
+    try:
+        import onnxruntime as ort  # type: ignore[import-not-found]
+
+        available = set(ort.get_available_providers())
+    except Exception:
+        return []
+    return [p for p in ("DmlExecutionProvider", "CUDAExecutionProvider") if p in available]
+
+
+def _onnx_gpu_available() -> bool:
+    return _onnx_available() and bool(_onnx_gpu_providers())
+
+
+def _clip_cache_dir() -> Path:
+    custom = os.environ.get("PHOTOMANAGER_CACHE_DIR", "").strip()
+    return Path(custom) if custom else Path.home() / ".cache" / "photomanager"
+
+
+def _sanitize_cache_part(text: str) -> str:
+    return re.sub(r"[^A-Za-z0-9._-]+", "_", text).strip("_") or "default"
+
+
+def _meme_prompt_hash() -> str:
+    payload = json.dumps(
+        {"photo": PHOTO_SUB_PROMPTS, "non_photo": NON_PHOTO_PROMPTS},
+        sort_keys=True,
+    ).encode("utf-8")
+    return hashlib.sha256(payload).hexdigest()[:12]
+
+
+def _clip_cache_paths(model_name: str, pretrained: str) -> tuple[Path, Path]:
+    cache_dir = _clip_cache_dir()
+    safe_m = _sanitize_cache_part(model_name)
+    safe_p = _sanitize_cache_part(pretrained)
+    prompt_hash = _meme_prompt_hash()
+    onnx_path = cache_dir / f"clip_visual_{safe_m}_{safe_p}_v1.onnx"
+    proto_path = cache_dir / f"clip_meme_proto_{safe_m}_{safe_p}_{prompt_hash}.npz"
+    return onnx_path, proto_path
+
+
+def _extract_preprocess_params(
+    preprocess: Any,
+) -> tuple[int, tuple[float, float, float], tuple[float, float, float], str]:
+    input_size = 256
+    mean = (0.0, 0.0, 0.0)
+    std = (1.0, 1.0, 1.0)
+    interpolation = "bilinear"
+
+    for tf in getattr(preprocess, "transforms", ()):
+        cls_name = type(tf).__name__
+        if cls_name == "Resize":
+            sz = getattr(tf, "size", None)
+            if isinstance(sz, int):
+                input_size = int(sz)
+            elif isinstance(sz, (tuple, list)) and sz:
+                input_size = int(sz[0])
+            interp_str = str(getattr(tf, "interpolation", "")).lower()
+            interpolation = "bicubic" if "bicubic" in interp_str else "bilinear"
+        elif cls_name == "CenterCrop":
+            sz = getattr(tf, "size", None)
+            if isinstance(sz, int):
+                input_size = int(sz)
+            elif isinstance(sz, (tuple, list)) and sz:
+                input_size = int(sz[0])
+        elif cls_name == "Normalize":
+            m = getattr(tf, "mean", None)
+            s = getattr(tf, "std", None)
+            if m is not None and len(m) == 3:
+                mean = (float(m[0]), float(m[1]), float(m[2]))
+            if s is not None and len(s) == 3:
+                std = (float(s[0]), float(s[1]), float(s[2]))
+
+    return input_size, mean, std, interpolation
+
+
+def _load_clip_full(clip_model: str | None):
     import open_clip  # type: ignore[import-not-found]
     import torch  # type: ignore[import-not-found]
 
@@ -305,11 +397,314 @@ def _load_clip(clip_model: str | None):
             model = model.to(device)
             model.eval()
             tokenizer = open_clip.get_tokenizer(m_name)
-            return model, preprocess, tokenizer, device, m_name
+            return model, preprocess, tokenizer, device, m_name, p_tag
         except Exception as exc:
             last_exc = exc
 
     raise RuntimeError(f"Failed to load OpenCLIP model: {last_exc}")
+
+
+def _load_clip(clip_model: str | None):
+    model, preprocess, tokenizer, device, m_name, _p_tag = _load_clip_full(clip_model)
+    return model, preprocess, tokenizer, device, m_name
+
+
+def _ensure_clip_onnx_assets(clip_model: str | None) -> tuple[Path, dict[str, Any], str]:
+    import numpy as np  # type: ignore[import-not-found]
+
+    req_model, req_pretrained = _parse_clip_spec(clip_model)
+    fast_onnx, fast_proto = _clip_cache_paths(req_model, req_pretrained)
+    if fast_onnx.exists() and fast_onnx.stat().st_size > 1_000_000 and fast_proto.exists():
+        with np.load(fast_proto, allow_pickle=False) as data:
+            meta: dict[str, Any] = {
+                "photo_features": np.asarray(data["photo_features"], dtype=np.float32),
+                "non_photo_features": np.asarray(data["non_photo_features"], dtype=np.float32),
+                "logit_scale": float(data["logit_scale"]),
+                "input_size": int(data["input_size"]),
+                "mean": tuple(float(v) for v in data["mean"]),
+                "std": tuple(float(v) for v in data["std"]),
+                "interpolation": str(data["interpolation"].item()),
+            }
+        return fast_onnx, meta, req_model
+
+    import torch  # type: ignore[import-not-found]
+
+    model, preprocess, tokenizer, device, active_model_name, active_pretrained = _load_clip_full(
+        clip_model
+    )
+    onnx_path, proto_path = _clip_cache_paths(active_model_name, active_pretrained)
+    onnx_path.parent.mkdir(parents=True, exist_ok=True)
+    input_size, mean, std, interpolation = _extract_preprocess_params(preprocess)
+
+    if proto_path.exists():
+        with np.load(proto_path, allow_pickle=False) as data:
+            photo_features_np = np.asarray(data["photo_features"], dtype=np.float32)
+            non_photo_features_np = np.asarray(data["non_photo_features"], dtype=np.float32)
+            logit_scale = float(data["logit_scale"])
+    else:
+        def _encode_prototypes(prompt_dict: dict[str, tuple[str, ...]], order: tuple[str, ...]):
+            protos = []
+            with torch.inference_mode():
+                for key in order:
+                    tokens = tokenizer(list(prompt_dict[key])).to(device)
+                    feats = model.encode_text(tokens)
+                    feats = feats / feats.norm(dim=-1, keepdim=True)
+                    proto = feats.mean(dim=0)
+                    proto = proto / proto.norm()
+                    protos.append(proto)
+            return torch.stack(protos, dim=0).cpu().numpy().astype(np.float32)
+
+        photo_features_np = _encode_prototypes(PHOTO_SUB_PROMPTS, tuple(PHOTO_SUB_PROMPTS.keys()))
+        non_photo_features_np = _encode_prototypes(NON_PHOTO_PROMPTS, NON_PHOTO_ORDER)
+        logit_scale = float(model.logit_scale.exp().clamp(max=100.0).item())
+
+        tmp_proto = proto_path.with_suffix(".npz.tmp")
+        try:
+            with open(tmp_proto, "wb") as fh:
+                np.savez(
+                    fh,
+                    photo_features=photo_features_np,
+                    non_photo_features=non_photo_features_np,
+                    logit_scale=np.float32(logit_scale),
+                    input_size=np.int32(input_size),
+                    mean=np.asarray(mean, dtype=np.float32),
+                    std=np.asarray(std, dtype=np.float32),
+                    interpolation=np.asarray(interpolation),
+                )
+            os.replace(tmp_proto, proto_path)
+        except Exception:
+            if tmp_proto.exists():
+                try:
+                    tmp_proto.unlink()
+                except OSError:
+                    pass
+            raise
+
+    if not onnx_path.exists() or onnx_path.stat().st_size <= 1_000_000:
+        class _ClipImageEncoder(torch.nn.Module):
+            def __init__(self, clip_mod: torch.nn.Module) -> None:
+                super().__init__()
+                self.visual = clip_mod.visual
+
+            def forward(self, x: torch.Tensor) -> torch.Tensor:
+                feats = self.visual(x)
+                return feats / feats.norm(dim=-1, keepdim=True)
+
+        enc = _ClipImageEncoder(model).to("cpu").eval()
+        dummy = torch.zeros(1, 3, input_size, input_size, dtype=torch.float32)
+        tmp_onnx = onnx_path.with_suffix(".onnx.tmp")
+        try:
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore", DeprecationWarning)
+                torch.onnx.export(
+                    enc,
+                    (dummy,),
+                    str(tmp_onnx),
+                    input_names=["images"],
+                    output_names=["features"],
+                    dynamic_axes={"images": {0: "batch"}, "features": {0: "batch"}},
+                    opset_version=17,
+                    do_constant_folding=True,
+                    dynamo=False,
+                )
+            os.replace(tmp_onnx, onnx_path)
+        except Exception:
+            if tmp_onnx.exists():
+                try:
+                    tmp_onnx.unlink()
+                except OSError:
+                    pass
+            raise
+
+    meta = {
+        "photo_features": photo_features_np,
+        "non_photo_features": non_photo_features_np,
+        "logit_scale": logit_scale,
+        "input_size": input_size,
+        "mean": mean,
+        "std": std,
+        "interpolation": interpolation,
+    }
+    return onnx_path, meta, active_model_name
+
+
+def _decode_for_clip_onnx(
+    media: MediaFile,
+    input_size: int,
+    mean: tuple[float, float, float],
+    std: tuple[float, float, float],
+    interpolation: str,
+) -> tuple[MediaFile, Any] | None:
+    import numpy as np  # type: ignore[import-not-found]
+
+    resample = (
+        Image.Resampling.BICUBIC if interpolation == "bicubic" else Image.Resampling.BILINEAR
+    )
+    try:
+        with Image.open(media.source_path) as img:
+            if getattr(img, "format", None) == "JPEG":
+                img.draft("RGB", (input_size * 2, input_size * 2))
+            rgb = ImageOps.exif_transpose(img).convert("RGB")
+            w, h = rgb.size
+            if w <= 0 or h <= 0:
+                return None
+            if w <= h:
+                new_w = input_size
+                new_h = max(input_size, int(round(h * input_size / w)))
+            else:
+                new_h = input_size
+                new_w = max(input_size, int(round(w * input_size / h)))
+            if (w, h) != (new_w, new_h):
+                rgb = rgb.resize((new_w, new_h), resample)
+            left = max(0, (new_w - input_size) // 2)
+            top = max(0, (new_h - input_size) // 2)
+            rgb = rgb.crop((left, top, left + input_size, top + input_size))
+
+            arr = np.asarray(rgb, dtype=np.float32) * (1.0 / 255.0)
+            if mean != (0.0, 0.0, 0.0) or std != (1.0, 1.0, 1.0):
+                mean_arr = np.asarray(mean, dtype=np.float32)
+                std_arr = np.asarray(std, dtype=np.float32)
+                arr = (arr - mean_arr) / std_arr
+            chw = np.ascontiguousarray(arr.transpose(2, 0, 1))
+            return media, chw
+    except Exception:
+        return None
+
+
+def _decode_batch_clip_onnx(
+    pool: ThreadPoolExecutor,
+    batch_media: list[MediaFile],
+    input_size: int,
+    mean: tuple[float, float, float],
+    std: tuple[float, float, float],
+    interpolation: str,
+) -> list[tuple[MediaFile, Any]]:
+    items = list(
+        pool.map(
+            lambda m: _decode_for_clip_onnx(m, input_size, mean, std, interpolation),
+            batch_media,
+        )
+    )
+    return [it for it in items if it is not None]
+
+
+def _classify_with_clip_onnx(
+    ambiguous: list[MediaFile],
+    threshold: float,
+    categories: set[str],
+    clip_model: str | None = None,
+    progress: Callable[[int, str], None] | None = None,
+) -> tuple[list[MemeResult], str]:
+    import numpy as np  # type: ignore[import-not-found]
+    import onnxruntime as ort  # type: ignore[import-not-found]
+
+    onnx_path, meta, active_model_name = _ensure_clip_onnx_assets(clip_model)
+    gpu_providers = _onnx_gpu_providers()
+    providers = [*gpu_providers, "CPUExecutionProvider"]
+
+    opts = ort.SessionOptions()
+    opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+    if "DmlExecutionProvider" in gpu_providers:
+        opts.enable_mem_pattern = False
+        opts.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
+
+    session = ort.InferenceSession(str(onnx_path), sess_options=opts, providers=providers)
+    active_provider = session.get_providers()[0]
+    if active_provider == "DmlExecutionProvider":
+        backend_label = f"clip:{active_model_name} (DirectML GPU)"
+    elif active_provider == "CUDAExecutionProvider":
+        backend_label = f"clip:{active_model_name} (CUDA GPU)"
+    else:
+        backend_label = f"clip:{active_model_name} (ONNX CPU)"
+
+    photo_features = meta["photo_features"]
+    non_photo_features = meta["non_photo_features"]
+    logit_scale = float(meta["logit_scale"])
+    input_size = int(meta["input_size"])
+    mean = meta["mean"]
+    std = meta["std"]
+    interpolation = str(meta["interpolation"])
+
+    chunks = [
+        ambiguous[i : i + CLIP_ONNX_BATCH_SIZE]
+        for i in range(0, len(ambiguous), CLIP_ONNX_BATCH_SIZE)
+    ]
+    results: list[MemeResult] = []
+    with ThreadPoolExecutor(max_workers=DECODE_WORKERS) as pool:
+        pending = (
+            pool.submit(
+                _decode_batch_clip_onnx, pool, chunks[0], input_size, mean, std, interpolation
+            )
+            if chunks
+            else None
+        )
+        for idx, batch_media in enumerate(chunks):
+            decoded = pending.result() if pending is not None else []
+            if idx + 1 < len(chunks):
+                pending = pool.submit(
+                    _decode_batch_clip_onnx,
+                    pool,
+                    chunks[idx + 1],
+                    input_size,
+                    mean,
+                    std,
+                    interpolation,
+                )
+            else:
+                pending = None
+
+            if decoded:
+                valid_media = [m for m, _ in decoded]
+                batch_arr = np.stack([a for _, a in decoded], axis=0)
+                img_features = np.asarray(
+                    session.run(None, {"images": batch_arr})[0], dtype=np.float32
+                )
+                photo_logits = logit_scale * (img_features @ photo_features.T)
+                best_photo_logits = photo_logits.max(axis=-1, keepdims=True)
+                np_logits = logit_scale * (img_features @ non_photo_features.T)
+                diff = np.clip(np_logits - best_photo_logits, -60.0, 60.0)
+                pair_probs = (1.0 / (1.0 + np.exp(-diff))).tolist()
+                np_logits_list = np_logits.tolist()
+
+                for media, p_row, l_row in zip(valid_media, pair_probs, np_logits_list):
+                    pair_scores = {cat: float(p) for cat, p in zip(NON_PHOTO_ORDER, p_row)}
+                    cat_logits = {cat: float(lv) for cat, lv in zip(NON_PHOTO_ORDER, l_row)}
+
+                    enabled_scores = {
+                        cat: pair_scores[cat] for cat in categories if cat in pair_scores
+                    }
+                    if not enabled_scores:
+                        continue
+
+                    overall_best_cat = max(cat_logits.items(), key=lambda kv: kv[1])[0]
+                    best_cat, confidence = max(enabled_scores.items(), key=lambda kv: kv[1])
+
+                    if (
+                        overall_best_cat not in categories
+                        and (cat_logits[overall_best_cat] - cat_logits[best_cat]) > 1.0
+                    ):
+                        continue
+
+                    if confidence >= threshold:
+                        score_map = {
+                            "photo": round(1.0 - confidence, 4),
+                            **{cat: round(pair_scores[cat], 4) for cat in NON_PHOTO_ORDER},
+                        }
+                        results.append(
+                            MemeResult(
+                                path=media.source_path,
+                                category=best_cat,
+                                confidence=round(confidence, 4),
+                                reason=f"clip:{best_cat}",
+                                backend=backend_label,
+                                scores=score_map,
+                            )
+                        )
+
+            if progress:
+                progress(len(batch_media), f"Meme detection ({backend_label})")
+
+    return results, backend_label
 
 
 def _classify_with_clip(
@@ -319,6 +714,22 @@ def _classify_with_clip(
     clip_model: str | None = None,
     progress: Callable[[int, str], None] | None = None,
 ) -> tuple[list[MemeResult], str]:
+    if _onnx_gpu_available():
+        try:
+            return _classify_with_clip_onnx(
+                ambiguous=ambiguous,
+                threshold=threshold,
+                categories=categories,
+                clip_model=clip_model,
+                progress=progress,
+            )
+        except Exception as exc:
+            warnings.warn(
+                f"ONNX GPU CLIP detection failed ({exc}); falling back to PyTorch.",
+                RuntimeWarning,
+                stacklevel=2,
+            )
+
     import torch  # type: ignore[import-not-found]
 
     model, preprocess, tokenizer, device, active_model_name = _load_clip(clip_model)
@@ -336,72 +747,85 @@ def _classify_with_clip(
                 protos.append(proto)
         return torch.stack(protos, dim=0)
 
+    def _decode_pt(media: MediaFile):
+        try:
+            with Image.open(media.source_path) as img:
+                if getattr(img, "format", None) == "JPEG":
+                    img.draft("RGB", (512, 512))
+                rgb = ImageOps.exif_transpose(img).convert("RGB")
+                return media, preprocess(rgb)
+        except Exception:
+            return None
+
     photo_features = _encode_prototypes(PHOTO_SUB_PROMPTS, tuple(PHOTO_SUB_PROMPTS.keys()))
     non_photo_features = _encode_prototypes(NON_PHOTO_PROMPTS, NON_PHOTO_ORDER)
     logit_scale = model.logit_scale.exp().clamp(max=100.0)
 
     results: list[MemeResult] = []
-    for start in range(0, len(ambiguous), CLIP_BATCH_SIZE):
-        batch_media = ambiguous[start : start + CLIP_BATCH_SIZE]
-        tensors = []
-        valid_media: list[MediaFile] = []
+    with ThreadPoolExecutor(max_workers=DECODE_WORKERS) as pool:
+        for start in range(0, len(ambiguous), CLIP_BATCH_SIZE):
+            batch_media = ambiguous[start : start + CLIP_BATCH_SIZE]
+            tensors = []
+            valid_media: list[MediaFile] = []
 
-        for media in batch_media:
-            try:
-                with Image.open(media.source_path) as img:
-                    rgb = ImageOps.exif_transpose(img).convert("RGB")
-                    tensors.append(preprocess(rgb))
-                    valid_media.append(media)
-            except Exception:
-                continue
-
-        if tensors:
-            batch_tensor = torch.stack(tensors, dim=0).to(device)
-            with torch.inference_mode():
-                img_features = model.encode_image(batch_tensor)
-                img_features = img_features / img_features.norm(dim=-1, keepdim=True)
-                photo_logits = logit_scale * (img_features @ photo_features.T)
-                best_photo_logits = photo_logits.max(dim=-1).values
-                np_logits = logit_scale * (img_features @ non_photo_features.T)
-                pair_probs = torch.sigmoid(np_logits - best_photo_logits.unsqueeze(-1)).cpu().tolist()
-                np_logits_list = np_logits.cpu().tolist()
-
-            for media, p_row, l_row in zip(valid_media, pair_probs, np_logits_list):
-                pair_scores = {cat: float(p) for cat, p in zip(NON_PHOTO_ORDER, p_row)}
-                cat_logits = {cat: float(lv) for cat, lv in zip(NON_PHOTO_ORDER, l_row)}
-
-                enabled_scores = {cat: pair_scores[cat] for cat in categories if cat in pair_scores}
-                if not enabled_scores:
+            for item in pool.map(_decode_pt, batch_media):
+                if item is None:
                     continue
+                media, tensor = item
+                tensors.append(tensor)
+                valid_media.append(media)
 
-                overall_best_cat = max(cat_logits.items(), key=lambda kv: kv[1])[0]
-                best_cat, confidence = max(enabled_scores.items(), key=lambda kv: kv[1])
-
-                # Verhindert Fehlzuordnung (z.B. klares Dokument als Meme), falls beste Kategorie deaktiviert ist
-                if (
-                    overall_best_cat not in categories
-                    and (cat_logits[overall_best_cat] - cat_logits[best_cat]) > 1.0
-                ):
-                    continue
-
-                if confidence >= threshold:
-                    score_map = {
-                        "photo": round(1.0 - confidence, 4),
-                        **{cat: round(pair_scores[cat], 4) for cat in NON_PHOTO_ORDER},
-                    }
-                    results.append(
-                        MemeResult(
-                            path=media.source_path,
-                            category=best_cat,
-                            confidence=round(confidence, 4),
-                            reason=f"clip:{best_cat}",
-                            backend=f"clip:{active_model_name}",
-                            scores=score_map,
-                        )
+            if tensors:
+                batch_tensor = torch.stack(tensors, dim=0).to(device)
+                with torch.inference_mode():
+                    img_features = model.encode_image(batch_tensor)
+                    img_features = img_features / img_features.norm(dim=-1, keepdim=True)
+                    photo_logits = logit_scale * (img_features @ photo_features.T)
+                    best_photo_logits = photo_logits.max(dim=-1).values
+                    np_logits = logit_scale * (img_features @ non_photo_features.T)
+                    pair_probs = (
+                        torch.sigmoid(np_logits - best_photo_logits.unsqueeze(-1)).cpu().tolist()
                     )
+                    np_logits_list = np_logits.cpu().tolist()
 
-        if progress:
-            progress(len(batch_media), f"Meme detection ({active_model_name})")
+                for media, p_row, l_row in zip(valid_media, pair_probs, np_logits_list):
+                    pair_scores = {cat: float(p) for cat, p in zip(NON_PHOTO_ORDER, p_row)}
+                    cat_logits = {cat: float(lv) for cat, lv in zip(NON_PHOTO_ORDER, l_row)}
+
+                    enabled_scores = {
+                        cat: pair_scores[cat] for cat in categories if cat in pair_scores
+                    }
+                    if not enabled_scores:
+                        continue
+
+                    overall_best_cat = max(cat_logits.items(), key=lambda kv: kv[1])[0]
+                    best_cat, confidence = max(enabled_scores.items(), key=lambda kv: kv[1])
+
+                    # Verhindert Fehlzuordnung (z.B. klares Dokument als Meme), falls beste Kategorie deaktiviert ist
+                    if (
+                        overall_best_cat not in categories
+                        and (cat_logits[overall_best_cat] - cat_logits[best_cat]) > 1.0
+                    ):
+                        continue
+
+                    if confidence >= threshold:
+                        score_map = {
+                            "photo": round(1.0 - confidence, 4),
+                            **{cat: round(pair_scores[cat], 4) for cat in NON_PHOTO_ORDER},
+                        }
+                        results.append(
+                            MemeResult(
+                                path=media.source_path,
+                                category=best_cat,
+                                confidence=round(confidence, 4),
+                                reason=f"clip:{best_cat}",
+                                backend=f"clip:{active_model_name}",
+                                scores=score_map,
+                            )
+                        )
+
+            if progress:
+                progress(len(batch_media), f"Meme detection ({active_model_name})")
 
     return results, f"clip:{active_model_name}"
 

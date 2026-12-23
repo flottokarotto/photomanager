@@ -429,7 +429,7 @@
           <div>
             <label for="opt-meme-backend">Meme Backend</label>
             <select id="opt-meme-backend">
-              <option value="auto">auto (CLIP)</option>
+              <option value="auto">auto (CLIP GPU/CPU)</option>
               <option value="clip">clip</option>
               <option value="heuristic">heuristic</option>
             </select>
@@ -454,18 +454,21 @@
         <div class="row" style="gap: 14px; margin-bottom: 8px;">
           <label class="inline"><input type="checkbox" id="opt-split-people"> Move photos with people to <code>people/YYYY/MM/</code></label>
           <label class="inline"><input type="checkbox" id="opt-split-people-only"> Split-people-only (in-place)</label>
+          <label class="inline"><input type="checkbox" id="opt-include-animals"> Include animals/pets in <code>people/</code></label>
         </div>
         <div class="grid-2">
           <div>
-            <label>People Threshold: <strong id="people-thr-val">0.50</strong></label>
-            <input type="range" id="opt-people-thr" min="0.20" max="0.90" step="0.05" value="0.50">
+            <label>People Threshold: <strong id="people-thr-val">0.42</strong></label>
+            <input type="range" id="opt-people-thr" min="0.20" max="0.90" step="0.02" value="0.42">
           </div>
           <div>
             <label for="opt-people-backend">People Backend</label>
             <select id="opt-people-backend">
-              <option value="auto">auto (SSDLite320)</option>
-              <option value="detector">detector</option>
-              <option value="clip">clip</option>
+              <option value="auto">auto (Hybrid GPU)</option>
+              <option value="hybrid">hybrid (SSDLite320 + CLIP)</option>
+              <option value="onnx">onnx (DirectML / CUDA GPU)</option>
+              <option value="detector">detector (PyTorch)</option>
+              <option value="clip">clip (OpenCLIP)</option>
             </select>
           </div>
         </div>
@@ -725,6 +728,7 @@ async function startJob(dryRun) {
     meme_categories: cats,
     split_people: $("opt-split-people").checked,
     split_people_only: $("opt-split-people-only").checked,
+    include_animals: $("opt-include-animals").checked,
     people_threshold: Number($("opt-people-thr").value),
     people_backend: $("opt-people-backend").value,
     dry_run: dryRun,
@@ -1087,6 +1091,12 @@ document.addEventListener("keydown", (e) => {
       sp.textContent = `${label}: ${env.tools[k] ? "OK" : "missing"}`;
       badges.appendChild(sp);
     });
+    if (env.tools.people_gpu) {
+      const gp = document.createElement("span");
+      gp.className = "badge on";
+      gp.textContent = `GPU: ${env.tools.people_gpu}`;
+      badges.appendChild(gp);
+    }
   } catch (e) { toast(e.message); }
   pollJob();
 })();

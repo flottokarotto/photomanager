@@ -10,7 +10,13 @@ from unittest.mock import patch
 
 from PIL import Image, ImageDraw, ImageFont
 
-from photomanager.memes import _clip_available, detect_non_photos
+from photomanager.memes import (
+    _classify_with_clip_onnx,
+    _clip_available,
+    _decode_for_clip_onnx,
+    _onnx_available,
+    detect_non_photos,
+)
 from photomanager.metadata import (
     EXIF_DATE_TIME_ORIGINAL,
     EXIF_EXPOSURE_TIME,
@@ -181,6 +187,103 @@ class TestMemes(unittest.TestCase):
             self.assertGreater(res.scores["memes"], 0.50)
             self.assertIn(res.category, {"memes", "screenshots", "stickers", "documents"})
             self.assertGreaterEqual(res.confidence, 0.50)
+
+    @unittest.skipUnless(_onnx_available(), "onnxruntime/numpy not installed")
+    def test_decode_for_clip_onnx_preserves_exif_orientation(self) -> None:
+        import numpy as np
+
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "rotated.jpg"
+            # Left half red, right half blue in raw pixels
+            img = Image.new("RGB", (400, 200), (0, 0, 255))
+            img.paste(Image.new("RGB", (200, 200), (255, 0, 0)), (0, 0))
+            exif = img.getexif()
+            exif[274] = 6  # Rotate 90 CW -> red moves to top, blue to bottom
+            img.save(p, format="JPEG", exif=exif, quality=95)
+
+            decoded = _decode_for_clip_onnx(_mf(p), 256, (0.0, 0.0, 0.0), (1.0, 1.0, 1.0), "bilinear")
+            self.assertIsNotNone(decoded)
+            _media, chw = decoded
+            arr = np.asarray(chw)
+            top_r, top_b = float(arr[0, 30, 128]), float(arr[2, 30, 128])
+            bot_r, bot_b = float(arr[0, 220, 128]), float(arr[2, 220, 128])
+            self.assertGreater(top_r, top_b)
+            self.assertGreater(bot_b, bot_r)
+
+    def test_mocked_clip_onnx_gpu_scoring_and_category_guard(self) -> None:
+        import numpy as np
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            meme = root / "meme.jpg"
+            doc = root / "doc.jpg"
+            photo = root / "photo.jpg"
+            for p in (meme, doc, photo):
+                Image.new("RGB", (256, 256), (120, 120, 120)).save(p, format="JPEG")
+
+            # Orthogonal 5D basis: [photo_dim, memes_dim, screenshots_dim, stickers_dim, documents_dim]
+            photo_features = np.array([[1.0, 0.0, 0.0, 0.0, 0.0]], dtype=np.float32)
+            non_photo_features = np.array(
+                [
+                    [0.0, 1.0, 0.0, 0.0, 0.0],  # memes
+                    [0.0, 0.0, 1.0, 0.0, 0.0],  # screenshots
+                    [0.0, 0.0, 0.0, 1.0, 0.0],  # stickers
+                    [0.0, 0.0, 0.0, 0.0, 1.0],  # documents
+                ],
+                dtype=np.float32,
+            )
+            fake_meta = {
+                "photo_features": photo_features,
+                "non_photo_features": non_photo_features,
+                "logit_scale": 10.0,
+                "input_size": 256,
+                "mean": (0.0, 0.0, 0.0),
+                "std": (1.0, 1.0, 1.0),
+                "interpolation": "bilinear",
+            }
+            # 0: clear meme, 1: clear document (must NOT be misclassified as meme), 2: real photo
+            fake_img_feats = np.array(
+                [
+                    [0.1, 0.99, 0.0, 0.0, 0.0],
+                    [0.05, 0.25, 0.0, 0.0, 0.96],
+                    [0.99, 0.05, 0.0, 0.0, 0.0],
+                ],
+                dtype=np.float32,
+            )
+
+            class _FakeSession:
+                def __init__(self, *_args, **_kwargs) -> None:
+                    pass
+
+                def get_providers(self) -> list[str]:
+                    return ["DmlExecutionProvider", "CPUExecutionProvider"]
+
+                def run(self, _outputs, _inputs):
+                    return [fake_img_feats]
+
+            with (
+                patch(
+                    "photomanager.memes._ensure_clip_onnx_assets",
+                    return_value=(root / "dummy.onnx", fake_meta, "MobileCLIP-S1"),
+                ),
+                patch(
+                    "photomanager.memes._onnx_gpu_providers",
+                    return_value=["DmlExecutionProvider"],
+                ),
+                patch("onnxruntime.InferenceSession", _FakeSession),
+            ):
+                results, used = _classify_with_clip_onnx(
+                    [_mf(meme), _mf(doc), _mf(photo)],
+                    threshold=0.65,
+                    categories={"memes", "screenshots", "stickers"},
+                )
+
+            self.assertEqual(used, "clip:MobileCLIP-S1 (DirectML GPU)")
+            self.assertEqual(len(results), 1)
+            self.assertEqual(results[0].path, meme)
+            self.assertEqual(results[0].category, "memes")
+            self.assertEqual(results[0].backend, "clip:MobileCLIP-S1 (DirectML GPU)")
+            self.assertGreater(results[0].confidence, 0.99)
 
 
 if __name__ == "__main__":

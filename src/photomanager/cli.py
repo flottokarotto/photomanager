@@ -286,20 +286,25 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--people-backend",
-        choices=["auto", "detector", "clip"],
+        choices=["auto", "hybrid", "onnx", "detector", "clip"],
         default="auto",
-        help="People detection backend: auto (default: torchvision SSDLite320), detector, or clip.",
+        help="People detection backend: auto (default: hybrid SSDLite320 + CLIP on GPU when available), hybrid, onnx, detector, or clip.",
     )
     parser.add_argument(
         "--people-threshold",
         type=_validate_probability,
-        default=0.50,
-        help="Confidence threshold for person detection (0.0-1.0, default: 0.50).",
+        default=0.42,
+        help="Confidence threshold for person/animal detection (0.0-1.0, default: 0.42).",
     )
     parser.add_argument(
         "--people-dir",
         default="people",
         help="Target folder name for photos with people (default: people).",
+    )
+    parser.add_argument(
+        "--include-animals",
+        action="store_true",
+        help="Also move photos containing animals/pets into the <people-dir>/ folder.",
     )
     parser.add_argument(
         "--people-report",
@@ -541,6 +546,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         people_backend=args.people_backend,
         people_threshold=args.people_threshold,
         people_dir=args.people_dir,
+        include_animals=args.include_animals,
         people_report_path=args.people_report,
         include_ext=_parse_ext_list(args.include_ext),
         exclude_ext=_parse_ext_list(args.exclude_ext),

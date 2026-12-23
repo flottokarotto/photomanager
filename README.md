@@ -52,7 +52,7 @@ In default `auto` mode, `photomanager` automatically combines the fastest availa
 1. **Exact duplicates (`czkawka_cli dup`)**: Rust, multithreaded, BLAKE3 + disk cache (fallback: multithreaded Python SHA-256).
 2. **Metadata (`hybrid`)**: In-process Pillow EXIF for standard JPEGs/PNGs/TIFFs/WebPs + batched `exiftool` for videos, RAW/HEIC, and missing EXIF (fallback: Pillow + `ffprobe`).
 3. **Similar images (`czkawka_cli image`)**: Rust, multithreaded, 64-bit perceptual hash + `Lanczos3` + disk cache (fallback: multithreaded Pillow `pHash`/`dHash` + BK-Tree).
-4. **Non-photo quarantine (`hybrid`)**: Camera-EXIF fast-pass + deterministic rules + local OpenCLIP (`MobileCLIP-S1`) batched on CPU (fallback: Pillow + NumPy visual heuristic).
+4. **Non-photo quarantine (`hybrid`)**: Camera-EXIF fast-pass + deterministic rules + local OpenCLIP (`MobileCLIP-S1`) accelerated via DirectML/CUDA ONNX GPU when available (fallback: batched PyTorch CLIP or Pillow + NumPy visual heuristic).
 5. **Sorting & collision protection (Python)**: Atomic non-overwriting transfers, case-insensitive collision handling, dry-run simulation, and structured JSON reports.
 
 The active backends are printed at the end of every run and recorded under `"backends"` in the JSON report.
@@ -69,6 +69,9 @@ python -m pip install -e .
 
 # With optional extras (progress bars, HEIC decoding, NumPy DCT speedup, local CLIP classifier)
 python -m pip install -e ".[progress,heif,fast,ai]"
+
+# Optional Windows GPU acceleration for people detection & CLIP meme detection (DirectML for AMD/Intel/NVIDIA)
+python -m pip install -e ".[progress,heif,fast,ai,directml]"
 ```
 
 ### Optional External Tools
@@ -148,13 +151,13 @@ photomanager "D:\Sorted" --quarantine-only --mode move --dry-run
 photomanager "D:\Sorted" --quarantine-only --mode move
 ```
 
-### 9. Separate photos with people into a parallel `people/YYYY/MM/` folder
+### 9. Separate photos with people (and optionally animals) into a parallel `people/YYYY/MM/` folder
 ```powershell
 # During sorting (non-people photos like cars/landscapes stay in images/YYYY/MM/)
-photomanager "D:\Import" -o "D:\Sorted" --mode move --split-people
+photomanager "D:\Import" -o "D:\Sorted" --mode move --split-people --include-animals
 
 # Or on an already sorted folder in place
-photomanager "D:\Sorted" --split-people-only --mode move --remove-empty-dirs
+photomanager "D:\Sorted" --split-people-only --include-animals --mode move --remove-empty-dirs
 ```
 
 ### 10. Read source paths from a text file (`--sources-file`)
@@ -203,9 +206,10 @@ photomanager --sources-file sources.txt -o "D:\Sorted" --mode move --detect-simi
 | `--quarantine-report` | Custom path for quarantine JSON report | `<dest>/quarantine_report.json` |
 | `--split-people` | Move photos containing people into `<dest>/<people-dir>/YYYY/MM/` | `off` |
 | `--split-people-only` | Split photos with people in an already sorted folder in place | `off` |
-| `--people-backend` | `auto` (torchvision SSDLite320), `detector`, or `clip` | `auto` |
-| `--people-threshold` | Person detection confidence threshold (`0.0–1.0`) | `0.50` |
+| `--people-backend` | `auto` (hybrid SSDLite320 + CLIP on GPU when available), `hybrid`, `onnx`, `detector`, or `clip` | `auto` |
+| `--people-threshold` | Person/animal detection confidence threshold (`0.0–1.0`) | `0.42` |
 | `--people-dir` | Target folder name for photos with people | `people` |
+| `--include-animals` | Also move photos containing animals/pets into `<people-dir>/` | `off` |
 | `--people-report` | Custom path for people detection JSON report | `<dest>/people_report.json` |
 | `--include-ext` / `--exclude-ext` | Comma-separated extension whitelist / blacklist | *(all media)* |
 | `--skip-live-photos` / `--no-skip-live-photos` | Skip Apple/iOS Live Photo motion clips (`*.heic.qt`, companion `.mov`/`.qt`) | `on` |

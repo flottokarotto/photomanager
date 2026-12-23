@@ -398,6 +398,7 @@ def _run_split_people_only(
             backend=config.people_backend,
             threshold=config.people_threshold,
             clip_model=config.clip_model,
+            include_animals=config.include_animals,
             progress=(lambda n, d: prog.update(n, d)),
         )
     finally:
@@ -726,6 +727,7 @@ def run_pipeline(
                 backend=config.people_backend,
                 threshold=config.people_threshold,
                 clip_model=config.clip_model,
+                include_animals=config.include_animals,
                 progress=(lambda n, d: prog.update(n, d)),
             )
         finally:
