@@ -7,6 +7,8 @@ import io
 import json
 import os
 import secrets
+import subprocess
+import sys
 import threading
 import webbrowser
 from collections import OrderedDict, defaultdict
@@ -239,6 +241,25 @@ class JobManager:
 
 
 def _pick_folder_dialog() -> str | None:
+    if sys.platform == "darwin":
+        try:
+            proc = subprocess.run(
+                ["osascript", "-e", 'POSIX path of (choose folder with prompt "Select Folder")'],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            if proc.returncode != 0:
+                return None
+            selected = proc.stdout.strip()
+            if not selected:
+                return None
+            if selected != "/" and selected.endswith("/"):
+                selected = selected.rstrip("/")
+            return selected or None
+        except Exception:
+            return None
+
     try:
         import tkinter as tk
         from tkinter import filedialog
@@ -256,6 +277,24 @@ def _pick_folder_dialog() -> str | None:
 
 
 def _pick_sources_file_dialog() -> tuple[str | None, list[str]]:
+    if sys.platform == "darwin":
+        try:
+            proc = subprocess.run(
+                ["osascript", "-e", 'POSIX path of (choose file with prompt "Select sources.txt")'],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            if proc.returncode != 0:
+                return None, []
+            selected = proc.stdout.strip()
+            if not selected:
+                return None, []
+            paths = [str(p) for p in load_sources_from_file(Path(selected))]
+            return selected, paths
+        except Exception as exc:
+            raise ValueError(f"Failed to read sources file: {exc}") from exc
+
     try:
         import tkinter as tk
         from tkinter import filedialog

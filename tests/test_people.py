@@ -496,6 +496,18 @@ class TestPeople(unittest.TestCase):
                 },
             )
 
+    def test_people_gpu_name_reports_mps_when_available(self) -> None:
+        from types import SimpleNamespace
+        from photomanager.people import _people_gpu_name
+
+        fake_mps = SimpleNamespace(is_available=lambda: True)
+        with (
+            patch("photomanager.people._onnx_gpu_providers", return_value=[]),
+            patch("torch.cuda.is_available", return_value=False),
+            patch("torch.backends.mps", fake_mps, create=True),
+        ):
+            self.assertEqual(_people_gpu_name(), "MPS")
+
 
 if __name__ == "__main__":
     unittest.main()

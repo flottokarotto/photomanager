@@ -116,6 +116,9 @@ def _people_gpu_name() -> str | None:
 
         if torch.cuda.is_available():
             return "CUDA"
+        mps = getattr(torch.backends, "mps", None)
+        if mps is not None and mps.is_available():
+            return "MPS"
     except Exception:
         pass
     return None

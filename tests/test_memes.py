@@ -59,7 +59,10 @@ def _make_meme_image(path: Path, fmt: str = "JPEG") -> None:
     try:
         font = ImageFont.truetype("arial.ttf", 40)
     except OSError:
-        font = ImageFont.load_default()
+        try:
+            font = ImageFont.load_default(size=40)
+        except TypeError:
+            font = ImageFont.load_default()
     draw.text((24, 30), "WHEN THE CODE", fill=(0, 0, 0), font=font)
     draw.text((24, 95), "WORKS FIRST TRY", fill=(0, 0, 0), font=font)
     img.save(path, format=fmt, quality=92)

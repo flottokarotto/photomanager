@@ -208,6 +208,43 @@ class TestWebGUI(unittest.TestCase):
             self.assertEqual(sim["groups"][0]["max_distance"], 4)
             self.assertTrue(sim["groups"][0]["keeper"]["exists"])
 
+    def test_macos_osascript_folder_and_file_pickers(self) -> None:
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from photomanager.web import _pick_folder_dialog, _pick_sources_file_dialog
+
+        with patch("photomanager.web.sys.platform", "darwin"):
+            with patch(
+                "photomanager.web.subprocess.run",
+                return_value=SimpleNamespace(returncode=0, stdout="/Users/demo/Pictures/\n"),
+            ):
+                self.assertEqual(_pick_folder_dialog(), "/Users/demo/Pictures")
+
+            with patch(
+                "photomanager.web.subprocess.run",
+                return_value=SimpleNamespace(returncode=0, stdout="/\n"),
+            ):
+                self.assertEqual(_pick_folder_dialog(), "/")
+
+            with patch(
+                "photomanager.web.subprocess.run",
+                return_value=SimpleNamespace(returncode=1, stdout=""),
+            ):
+                self.assertIsNone(_pick_folder_dialog())
+
+            with tempfile.TemporaryDirectory() as tmp:
+                src_dir = Path(tmp) / "photos"
+                src_dir.mkdir()
+                sf = Path(tmp) / "sources.txt"
+                sf.write_text(f"{src_dir}\n", encoding="utf-8")
+                with patch(
+                    "photomanager.web.subprocess.run",
+                    return_value=SimpleNamespace(returncode=0, stdout=f"{sf}\n"),
+                ):
+                    picked, paths = _pick_sources_file_dialog()
+                self.assertEqual(picked, str(sf))
+                self.assertEqual(paths, [str(src_dir)])
+
 
 if __name__ == "__main__":
     unittest.main()

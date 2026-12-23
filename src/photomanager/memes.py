@@ -377,11 +377,21 @@ def _extract_preprocess_params(
     return input_size, mean, std, interpolation
 
 
-def _load_clip_full(clip_model: str | None):
-    import open_clip  # type: ignore[import-not-found]
+def _torch_device() -> str:
     import torch  # type: ignore[import-not-found]
 
-    device = "cuda" if torch.cuda.is_available() else "cpu"
+    if torch.cuda.is_available():
+        return "cuda"
+    mps = getattr(torch.backends, "mps", None)
+    if mps is not None and mps.is_available():
+        return "mps"
+    return "cpu"
+
+
+def _load_clip_full(clip_model: str | None):
+    import open_clip  # type: ignore[import-not-found]
+
+    device = _torch_device()
     model_name, pretrained = _parse_clip_spec(clip_model)
 
     candidates = [(model_name, pretrained)]

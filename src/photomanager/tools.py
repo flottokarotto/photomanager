@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import sys
 from pathlib import Path
 
 _ALIASES: dict[str, tuple[str, ...]] = {
@@ -48,6 +49,14 @@ def find_executable(name: str, custom_path: str | None = None) -> str | None:
             for cand in candidates:
                 exe = directory / f"{cand}.exe"
                 if exe.is_file():
+                    return str(exe)
+    elif sys.platform == "darwin":
+        for directory in (Path("/opt/homebrew/bin"), Path("/usr/local/bin")):
+            if not directory.is_dir():
+                continue
+            for cand in candidates:
+                exe = directory / cand
+                if exe.is_file() and os.access(exe, os.X_OK):
                     return str(exe)
 
     return None

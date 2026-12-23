@@ -74,6 +74,18 @@ python -m pip install -e ".[progress,heif,fast,ai]"
 python -m pip install -e ".[progress,heif,fast,ai,directml]"
 ```
 
+On **macOS** (Apple Silicon & Intel):
+
+```bash
+# Recommended external tools on macOS (Homebrew)
+brew install exiftool czkawka ffmpeg
+
+# Install without the Windows-only "directml" extra
+python3 -m pip install -e ".[progress,heif,fast,ai]"
+```
+
+On Apple Silicon Macs, OpenCLIP (`MobileCLIP-S1`) automatically uses PyTorch **MPS (Metal)** GPU acceleration when available.
+
 ### Optional External Tools
 
 | Tool | Purpose | Fallback when not installed |
