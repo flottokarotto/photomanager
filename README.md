@@ -98,7 +98,7 @@ photomanager "D:\Import" -o "D:\Sorted" --structure type/YYYY/MM --rename-patter
 
 ### 4. Detect similar images and quarantine non-keepers
 ```powershell
-photomanager "D:\Photos" -o "D:\Sorted" --detect-similar --similar-action quarantine --similarity-threshold 8
+photomanager "D:\Photos" -o "D:\Sorted" --detect-similar --similar-action quarantine --similarity-threshold 5
 ```
 
 ### 5. Hash-based collision suffixes + full JSON report
@@ -165,7 +165,7 @@ photomanager --sources-file sources.txt -o "D:\Sorted" --mode move --detect-simi
 | `--similar-backend` | `auto`, `czkawka`, or `builtin` | `auto` |
 | `--czkawka-path` | Custom path to `czkawka_cli` / `windows_czkawka_cli` | `PATH` |
 | `--hash-algo` | Built-in perceptual hash: `phash` or `dhash` | `phash` |
-| `--similarity-threshold` | Maximum Hamming distance (`0–64`) | `8` |
+| `--similarity-threshold` | Maximum Hamming distance (`0–64`) | `5` |
 | `--similar-action` | `report`, `quarantine`, or `skip` | `report` |
 | `--quarantine-memes` | Enable hybrid meme/screenshot/sticker quarantine | `off` |
 | `--quarantine-only` | Clean up an already sorted folder without re-sorting real photos/videos | `off` |

@@ -162,7 +162,7 @@ class SortConfig:
     similar_backend: str = "auto"
     czkawka_path: str | None = None
     hash_algo: str = "phash"
-    similarity_threshold: int = 8
+    similarity_threshold: int = 5
     similar_action: SimilarAction = SimilarAction.REPORT
     quarantine_memes: bool = False
     quarantine_only: bool = False

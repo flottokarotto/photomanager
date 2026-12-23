@@ -179,6 +179,20 @@ class TestSimilarity(unittest.TestCase):
             self.assertEqual(groups[0].keeper, large_path)
             self.assertEqual(len(groups[0].members), 2)
 
+    def test_landscape_vs_portrait_not_grouped(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            land = root / "landscape.jpg"
+            port = root / "portrait.jpg"
+            Image.new("RGB", (320, 240), (120, 140, 160)).save(land, format="JPEG")
+            Image.new("RGB", (240, 320), (120, 140, 160)).save(port, format="JPEG")
+
+            land_mf = MediaFile(land, MediaType.IMAGE, land.stat().st_size, land.stat().st_mtime, width=320, height=240)
+            port_mf = MediaFile(port, MediaType.IMAGE, port.stat().st_size, port.stat().st_mtime, width=240, height=320)
+
+            groups, _ = detect_similar_images([land_mf, port_mf], backend="builtin", threshold=10)
+            self.assertEqual(groups, [])
+
 
 if __name__ == "__main__":
     unittest.main()

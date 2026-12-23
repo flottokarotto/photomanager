@@ -215,8 +215,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--similarity-threshold",
         type=_validate_threshold,
-        default=8,
-        help="Maximum Hamming distance for similarity (0-64, default: 8).",
+        default=5,
+        help="Maximum Hamming distance for similarity (0-64, default: 5).",
     )
     parser.add_argument(
         "--similar-action",

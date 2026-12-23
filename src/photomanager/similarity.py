@@ -174,6 +174,16 @@ class _UnionFind:
             self.parent[rb] = ra
 
 
+def _aspect_ratios_compatible(a: MediaFile, b: MediaFile, max_ratio: float = 1.35) -> bool:
+    if not (a.width and a.height and b.width and b.height):
+        return True
+    if a.width <= 0 or a.height <= 0 or b.width <= 0 or b.height <= 0:
+        return True
+    ar_a = a.width / a.height
+    ar_b = b.width / b.height
+    return max(ar_a / ar_b, ar_b / ar_a) <= max_ratio
+
+
 def _quality_key(media: MediaFile, order_idx: int) -> tuple[int, int, int, int]:
     pixels = (media.width or 0) * (media.height or 0)
     has_true_date = 1 if media.date_source in ("exiftool", "exif") else 0
@@ -236,6 +246,9 @@ def _parse_czkawka_json(
 
         matched.sort(key=lambda t: _quality_key(t[1], t[0]), reverse=True)
         keeper_media = matched[0][1]
+        matched = [t for t in matched if _aspect_ratios_compatible(keeper_media, t[1])]
+        if len(matched) < 2:
+            continue
         members = [
             {
                 "path": m.source_path,
@@ -290,7 +303,7 @@ def _detect_with_czkawka(
             "-m",
             "1",
             "-c",
-            "8",
+            "16",
             "-s",
             str(max_diff),
             "-g",
@@ -356,10 +369,11 @@ def _detect_builtin(
 
     tree = BKTree()
     uf = _UnionFind(len(hashed))
-    for local_i, (_orig_idx, _media, h) in enumerate(hashed):
+    for local_i, (_orig_idx, media_i, h) in enumerate(hashed):
         matches = tree.search(h, threshold)
         for other_i, _dist in matches:
-            uf.union(local_i, other_i)
+            if _aspect_ratios_compatible(media_i, hashed[other_i][1]):
+                uf.union(local_i, other_i)
         tree.add(h, local_i)
 
     clusters: dict[int, list[int]] = defaultdict(list)
@@ -412,7 +426,7 @@ def detect_similar_images(
     backend: str = "auto",
     czkawka_path: str | None = None,
     hash_algo: str = "phash",
-    threshold: int = 8,
+    threshold: int = 5,
     sources: Sequence[Path] | None = None,
     progress: Callable[[int, str], None] | None = None,
 ) -> tuple[list[SimilarGroup], str]:
