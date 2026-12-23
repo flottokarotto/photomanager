@@ -393,7 +393,7 @@ def _extract_with_exiftool(
                 except OSError:
                     pass
             if progress:
-                progress(len(batch), "Lese Metadaten (ExifTool)")
+                progress(len(batch), "Reading metadata (ExifTool)")
 
 
 def extract_metadata_batch(
@@ -416,8 +416,8 @@ def extract_metadata_batch(
     if backend in ("exiftool", "hybrid") and not exiftool_exe:
         target = exiftool_path or "exiftool"
         raise RuntimeError(
-            f"ExifTool wurde nicht gefunden: '{target}'. "
-            "Installiere ExifTool (z.B. winget install OliverBetz.ExifTool) oder nutze --metadata-backend auto."
+            f"ExifTool not found: '{target}'. "
+            "Install ExifTool (e.g. winget install OliverBetz.ExifTool) or use --metadata-backend auto."
         )
 
     effective = backend
@@ -437,7 +437,7 @@ def extract_metadata_batch(
                 if media.taken_at is None:
                     exiftool_queue.append(media)
                 elif progress:
-                    progress(1, "Lese Metadaten (Pillow)")
+                    progress(1, "Reading metadata (Pillow)")
             else:
                 exiftool_queue.append(media)
 
@@ -467,6 +467,6 @@ def extract_metadata_batch(
             _extract_video_ffprobe(media, ffprobe_exe)
         _apply_fallback_date(media, date_fallback)
         if progress:
-            progress(1, "Lese Metadaten")
+            progress(1, "Reading metadata")
 
     return "builtin"

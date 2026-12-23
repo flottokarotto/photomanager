@@ -314,7 +314,7 @@ def _detect_with_czkawka(
         )
         if proc.returncode not in (0, 11):
             err = (proc.stderr or proc.stdout or "").strip()
-            raise RuntimeError(f"czkawka_cli image Exit-Code {proc.returncode}: {err}")
+            raise RuntimeError(f"czkawka_cli image failed with exit code {proc.returncode}: {err}")
 
         if not tmp_path.exists() or tmp_path.stat().st_size == 0:
             return []
@@ -346,7 +346,7 @@ def _detect_builtin(
     with ThreadPoolExecutor(max_workers=_SIM_WORKERS) as pool:
         for idx, media, h in pool.map(_hash_one, enumerate(images)):
             if progress:
-                progress(1, f"Ähnlichkeits-Hash ({hash_algo})")
+                progress(1, f"Similarity hash ({hash_algo})")
             if h is not None:
                 media.phash = h
                 hashed.append((idx, media, h))
@@ -425,8 +425,8 @@ def detect_similar_images(
     if backend == "czkawka" and not czkawka_exe:
         target = czkawka_path or "czkawka_cli"
         raise RuntimeError(
-            f"czkawka_cli wurde nicht gefunden: '{target}'. "
-            "Installiere Czkawka (z.B. winget install qarmin.czkawka.cli) oder nutze --similar-backend auto."
+            f"czkawka_cli not found: '{target}'. "
+            "Install Czkawka (e.g. winget install qarmin.czkawka.cli) or use --similar-backend auto."
         )
 
     if backend in ("auto", "czkawka") and czkawka_exe:
@@ -438,13 +438,13 @@ def detect_similar_images(
                 sources=sources or [],
             )
             if progress:
-                progress(len(images), "Ähnlichkeitserkennung (Czkawka)")
+                progress(len(images), "Similarity detection (Czkawka)")
             return groups, "czkawka"
         except Exception as exc:
             if backend == "czkawka":
                 raise
             warnings.warn(
-                f"czkawka_cli image fehlgeschlagen ({exc}); falle auf integrierte Erkennung zurück.",
+                f"czkawka_cli image failed ({exc}); falling back to built-in perceptual hashing.",
                 RuntimeWarning,
                 stacklevel=2,
             )

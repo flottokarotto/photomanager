@@ -38,7 +38,7 @@ def _make_progress(total: int, desc: str, enabled: bool):
     try:
         from tqdm import tqdm  # type: ignore[import-not-found]
 
-        return tqdm(total=total, desc=desc, unit="Datei", leave=False)
+        return tqdm(total=total, desc=desc, unit="file", leave=False)
     except ImportError:
         return None
 
@@ -101,7 +101,7 @@ def _run_quarantine_only(config: SortConfig, summary: RunSummary, show_progress:
         return summary
 
     # Metadaten für Kamera-EXIF-Fast-Pass
-    pbar = _make_progress(len(images), "Metadaten", show_progress)
+    pbar = _make_progress(len(images), "Metadata", show_progress)
     try:
         meta_used = extract_metadata_batch(
             files=images,
@@ -114,7 +114,7 @@ def _run_quarantine_only(config: SortConfig, summary: RunSummary, show_progress:
         _close_progress(pbar)
     summary.metadata_backend_used = meta_used
 
-    pbar = _make_progress(len(images), "Meme-Prüfung", show_progress)
+    pbar = _make_progress(len(images), "Meme check", show_progress)
     try:
         flagged, meme_used = detect_non_photos(
             files=images,
@@ -165,7 +165,7 @@ def _run_quarantine_only(config: SortConfig, summary: RunSummary, show_progress:
                 PlanItem(
                     media=media,
                     action=ActionType.ERROR,
-                    error=f"Fehler bei Quarantäne-Zielpfad: {exc}",
+                    error=f"Failed to compute quarantine path: {exc}",
                 )
             )
             summary.errors += 1
@@ -199,7 +199,7 @@ def _run_quarantine_only(config: SortConfig, summary: RunSummary, show_progress:
             summary.memes_quarantined += 1
             summary.transferred += 1
     else:
-        pbar = _make_progress(len(planned_transfers), "Quarantäne", show_progress)
+        pbar = _make_progress(len(planned_transfers), "Quarantine", show_progress)
         try:
             for item, res in planned_transfers:
                 assert item.dest_path is not None
@@ -227,7 +227,7 @@ def _run_quarantine_only(config: SortConfig, summary: RunSummary, show_progress:
                         summary.transferred += 1
                 except Exception as exc:
                     item.action = ActionType.ERROR
-                    item.error = f"Transferfehler: {exc}"
+                    item.error = f"Transfer error: {exc}"
                     summary.errors += 1
                 finally:
                     if pbar:
@@ -306,7 +306,7 @@ def run_pipeline(config: SortConfig) -> RunSummary:
         return summary
 
     # 2. Exakte Duplikaterkennung (Czkawka dup oder multithreaded SHA-256)
-    pbar = _make_progress(len(scanned), "Dedupliziere", show_progress)
+    pbar = _make_progress(len(scanned), "Deduplicating", show_progress)
     try:
         unique_files, dup_items, dedup_used = deduplicate_exact(
             files=scanned,
@@ -331,7 +331,7 @@ def run_pipeline(config: SortConfig) -> RunSummary:
             summary.errors += 1
 
     # 3. Metadaten- und Datums-Extraktion (hybrid: Pillow + ExifTool-Batch)
-    pbar = _make_progress(len(unique_files), "Metadaten", show_progress)
+    pbar = _make_progress(len(unique_files), "Metadata", show_progress)
     try:
         meta_used = extract_metadata_batch(
             files=unique_files,
@@ -348,7 +348,7 @@ def run_pipeline(config: SortConfig) -> RunSummary:
     meme_flagged: dict[str, MemeResult] = {}
     if config.quarantine_memes:
         img_count = sum(1 for m in unique_files if m.media_type == MediaType.IMAGE)
-        pbar = _make_progress(img_count, "Meme-Prüfung", show_progress)
+        pbar = _make_progress(img_count, "Meme check", show_progress)
         try:
             meme_flagged, meme_used = detect_non_photos(
                 files=unique_files,
@@ -377,7 +377,7 @@ def run_pipeline(config: SortConfig) -> RunSummary:
             )
         ]
         img_count = sum(1 for m in sim_candidates if m.media_type == MediaType.IMAGE)
-        pbar = _make_progress(img_count, "Ähnlichkeit", show_progress)
+        pbar = _make_progress(img_count, "Similarity", show_progress)
         try:
             groups, sim_used = detect_similar_images(
                 files=sim_candidates,
@@ -454,7 +454,7 @@ def run_pipeline(config: SortConfig) -> RunSummary:
                     media=media,
                     action=ActionType.ERROR,
                     similar_group_id=group_id,
-                    error=f"Fehler bei Zielpfad-Berechnung: {exc}",
+                    error=f"Failed to compute destination path: {exc}",
                 )
             )
             summary.errors += 1
@@ -502,7 +502,7 @@ def run_pipeline(config: SortConfig) -> RunSummary:
                     mr.dest_path = item.dest_path
             summary.transferred += 1
     else:
-        pbar = _make_progress(len(planned_transfers), "Sortiere", show_progress)
+        pbar = _make_progress(len(planned_transfers), "Sorting", show_progress)
         try:
             for item in planned_transfers:
                 assert item.dest_path is not None
@@ -540,7 +540,7 @@ def run_pipeline(config: SortConfig) -> RunSummary:
                         summary.transferred += 1
                 except Exception as exc:
                     item.action = ActionType.ERROR
-                    item.error = f"Transferfehler: {exc}"
+                    item.error = f"Transfer error: {exc}"
                     failed_transfer_keys.add(src_key)
                     summary.errors += 1
                 finally:
@@ -553,7 +553,7 @@ def run_pipeline(config: SortConfig) -> RunSummary:
     if config.duplicate_action != DuplicateAction.SKIP:
         dup_candidates = [i for i in summary.items if i.action == ActionType.SKIP_DUPLICATE]
         if config.duplicate_action == DuplicateAction.QUARANTINE:
-            pbar = _make_progress(len(dup_candidates), "Duplikate", show_progress)
+            pbar = _make_progress(len(dup_candidates), "Duplicates", show_progress)
             try:
                 for item in dup_candidates:
                     try:
@@ -598,7 +598,7 @@ def run_pipeline(config: SortConfig) -> RunSummary:
                             summary.transferred += 1
                     except Exception as exc:
                         item.action = ActionType.ERROR
-                        item.error = f"Fehler bei Duplikat-Quarantäne: {exc}"
+                        item.error = f"Duplicate quarantine error: {exc}"
                         summary.errors += 1
                     finally:
                         if pbar:
@@ -612,7 +612,7 @@ def run_pipeline(config: SortConfig) -> RunSummary:
                 if orig_ref_key and orig_ref_key in failed_transfer_keys:
                     item.action = ActionType.ERROR
                     item.error = (
-                        f"Duplikat nicht gelöscht: Transfer des Originals fehlgeschlagen ({orig_ref})."
+                        f"Duplicate not deleted: keeper transfer failed ({orig_ref})."
                     )
                     summary.errors += 1
                     continue
@@ -623,7 +623,7 @@ def run_pipeline(config: SortConfig) -> RunSummary:
 
                 if ref is None or _norm_key(ref) == _norm_key(item.media.source_path):
                     item.action = ActionType.ERROR
-                    item.error = "Duplikat nicht gelöscht: keine gültige Referenzdatei vorhanden."
+                    item.error = "Duplicate not deleted: no valid reference file available."
                     summary.errors += 1
                     continue
 
@@ -641,7 +641,7 @@ def run_pipeline(config: SortConfig) -> RunSummary:
                     if not valid:
                         item.action = ActionType.ERROR
                         item.error = (
-                            f"Duplikat würde nicht gelöscht: Referenzprüfung fehlgeschlagen ({check_target})."
+                            f"Duplicate would not be deleted: reference check failed ({check_target})."
                         )
                         summary.errors += 1
                         continue
@@ -660,7 +660,7 @@ def run_pipeline(config: SortConfig) -> RunSummary:
                     if not ref_ok:
                         item.action = ActionType.ERROR
                         item.error = (
-                            f"Duplikat nicht gelöscht: Referenzdatei fehlt oder Größe weicht ab ({ref})."
+                            f"Duplicate not deleted: reference file missing or size mismatch ({ref})."
                         )
                         summary.errors += 1
                         continue
@@ -671,7 +671,7 @@ def run_pipeline(config: SortConfig) -> RunSummary:
                         summary.duplicates_deleted += 1
                     except OSError as exc:
                         item.action = ActionType.ERROR
-                        item.error = f"Löschfehler für Duplikat: {exc}"
+                        item.error = f"Failed to delete duplicate: {exc}"
                         summary.errors += 1
 
     if not config.dry_run:

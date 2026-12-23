@@ -616,8 +616,8 @@ class TestCLIEndToEnd(unittest.TestCase):
             cp1252_stream.flush()
 
         text = raw_buf.getvalue().decode("cp1252", errors="replace")
-        self.assertIn("--- Fehler ---", text)
-        self.assertIn("[FEHLER]", text)
+        self.assertIn("--- Errors ---", text)
+        self.assertIn("[ERROR]", text)
         self.assertIn("IMG_001.jpg", text)
 
 

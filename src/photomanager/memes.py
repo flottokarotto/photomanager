@@ -302,7 +302,7 @@ def _load_clip(clip_model: str | None):
         except Exception as exc:
             last_exc = exc
 
-    raise RuntimeError(f"Konnte OpenCLIP-Modell nicht laden: {last_exc}")
+    raise RuntimeError(f"Failed to load OpenCLIP model: {last_exc}")
 
 
 def _classify_with_clip(
@@ -394,7 +394,7 @@ def _classify_with_clip(
                     )
 
         if progress:
-            progress(len(batch_media), f"Meme-Erkennung ({active_model_name})")
+            progress(len(batch_media), f"Meme detection ({active_model_name})")
 
     return results, f"clip:{active_model_name}"
 
@@ -429,34 +429,34 @@ def detect_non_photos(
     cat_set = {c for c in cat_set if c in VALID_MEME_CATEGORIES}
     if not cat_set:
         raise ValueError(
-            f"Keine gültigen --meme-categories angegeben. Erlaubt: {sorted(VALID_MEME_CATEGORIES)}"
+            f"No valid --meme-categories specified. Allowed: {sorted(VALID_MEME_CATEGORIES)}"
         )
 
     flagged: dict[str, MemeResult] = {}
     ambiguous: list[MediaFile] = []
 
-    # Stufe 1 & 2: EXIF-Fast-Pass & eindeutige Heuristiken
+    # Stage 1 & 2: EXIF fast-pass & deterministic rules
     for media in images:
         fast = _fast_classify(media, cat_set)
         if isinstance(fast, MemeResult):
             flagged[_norm_key(media.source_path)] = fast
             if progress:
-                progress(1, "Meme-Vorfilter")
+                progress(1, "Meme pre-filter")
         elif fast == "photo":
             if progress:
-                progress(1, "Kamera-EXIF (Foto)")
+                progress(1, "Camera EXIF (photo)")
         else:
             ambiguous.append(media)
 
     if not ambiguous:
         return flagged, "hybrid (exif+rules)"
 
-    # Stufe 3: CLIP (falls verfügbar/gewünscht) oder visuelle Heuristik
+    # Stage 3: CLIP (if available/requested) or visual heuristic fallback
     has_clip = _clip_available()
     if backend == "clip" and not has_clip:
         raise RuntimeError(
-            "open_clip / torch ist nicht installiert. "
-            "Installiere es mit: pip install open-clip-torch oder nutze --meme-backend heuristic."
+            "open_clip / torch is not installed. "
+            "Install with: pip install open-clip-torch or use --meme-backend heuristic."
         )
 
     use_clip = backend == "clip" or (backend == "auto" and has_clip)
@@ -476,7 +476,7 @@ def detect_non_photos(
             if backend == "clip":
                 raise
             warnings.warn(
-                f"CLIP-Erkennung fehlgeschlagen ({exc}); falle auf Heuristik zurück.",
+                f"CLIP detection failed ({exc}); falling back to heuristic.",
                 RuntimeWarning,
                 stacklevel=2,
             )
@@ -486,5 +486,5 @@ def detect_non_photos(
         if res is not None:
             flagged[_norm_key(res.path)] = res
         if progress:
-            progress(1, "Meme-Heuristik")
+            progress(1, "Meme heuristic")
     return flagged, "hybrid (exif+heuristic)"

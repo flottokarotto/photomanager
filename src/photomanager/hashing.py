@@ -242,7 +242,7 @@ def _deduplicate_with_czkawka(
         )
         if proc.returncode not in (0, 11):
             err = (proc.stderr or proc.stdout or "").strip()
-            raise RuntimeError(f"czkawka_cli dup Exit-Code {proc.returncode}: {err}")
+            raise RuntimeError(f"czkawka_cli dup failed with exit code {proc.returncode}: {err}")
 
         raw_text = ""
         if tmp_path.exists() and tmp_path.stat().st_size > 0:
@@ -358,7 +358,7 @@ def _deduplicate_builtin(
     # Stufe 1: Abgleich gegen bereits vorhandene Dateien im Zielordner
     for media in files:
         if progress:
-            progress(1, "Prüfe Zielordner")
+            progress(1, "Checking destination")
         if dest_index is not None and dest_index.has_candidates(media.size):
             try:
                 existing = dest_index.find_duplicate(
@@ -371,7 +371,7 @@ def _deduplicate_builtin(
                     PlanItem(
                         media=media,
                         action=ActionType.ERROR,
-                        error=f"Lesefehler beim Hashing: {exc}",
+                        error=f"Read error while hashing: {exc}",
                     )
                 )
                 continue
@@ -406,7 +406,7 @@ def _deduplicate_builtin(
         with ThreadPoolExecutor(max_workers=_HASH_WORKERS) as pool:
             for mid, res in pool.map(_safe_partial, multi_partial_candidates):
                 if res and res.startswith("__ERR__:"):
-                    error_map[mid] = f"Lesefehler beim Hashing: {res[8:]}"
+                    error_map[mid] = f"Read error while hashing: {res[8:]}"
 
     sha_candidates: list[MediaFile] = []
     partial_groups_to_check: list[list[MediaFile]] = []
@@ -438,7 +438,7 @@ def _deduplicate_builtin(
         with ThreadPoolExecutor(max_workers=_HASH_WORKERS) as pool:
             for mid, res in pool.map(_safe_sha, sha_candidates):
                 if res and res.startswith("__ERR__:"):
-                    error_map[mid] = f"Lesefehler beim Hashing: {res[8:]}"
+                    error_map[mid] = f"Read error while hashing: {res[8:]}"
 
     duplicate_map: dict[int, Path] = {}
     for p_bucket in partial_groups_to_check:
@@ -493,8 +493,8 @@ def deduplicate_exact(
     if backend == "czkawka" and not czkawka_exe:
         target = czkawka_path or "czkawka_cli"
         raise RuntimeError(
-            f"czkawka_cli wurde nicht gefunden: '{target}'. "
-            "Installiere Czkawka (z.B. winget install qarmin.czkawka.cli) oder nutze --dedup-backend auto."
+            f"czkawka_cli not found: '{target}'. "
+            "Install Czkawka (e.g. winget install qarmin.czkawka.cli) or use --dedup-backend auto."
         )
 
     if backend in ("auto", "czkawka") and czkawka_exe and sources is not None:
@@ -508,13 +508,13 @@ def deduplicate_exact(
                 compute_all_hashes=compute_all_hashes,
             )
             if progress:
-                progress(len(files), "Dedupliziert (Czkawka)")
+                progress(len(files), "Deduplicated (Czkawka)")
             return unique_files, skipped, "czkawka"
         except Exception as exc:
             if backend == "czkawka":
                 raise
             warnings.warn(
-                f"czkawka_cli dup fehlgeschlagen ({exc}); falle auf integriertes SHA-256 zurück.",
+                f"czkawka_cli dup failed ({exc}); falling back to built-in SHA-256.",
                 RuntimeWarning,
                 stacklevel=2,
             )

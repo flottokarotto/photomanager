@@ -137,9 +137,9 @@ def scan_sources(
     for raw_source in sources:
         source_path = Path(raw_source)
         if not source_path.exists():
-            raise ValueError(f"Quellordner existiert nicht: {source_path}")
+            raise ValueError(f"Source directory does not exist: {source_path}")
         if not source_path.is_dir():
-            raise ValueError(f"Quellpfad ist kein Ordner: {source_path}")
+            raise ValueError(f"Source path is not a directory: {source_path}")
 
         source_resolved = source_path.resolve()
         visited_dirs: set[tuple[int, int]] = set()

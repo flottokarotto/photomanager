@@ -22,11 +22,11 @@ from photomanager.pipeline import run_pipeline
 
 
 def load_sources_from_file(file_path: Path) -> list[Path]:
-    """Liest Quellordner-Pfade zeilenweise aus einer Textdatei (UTF-8, inkl. BOM)."""
+    """Read source directory paths line by line from a text file (UTF-8, incl. BOM)."""
     if not file_path.exists():
-        raise ValueError(f"Quell-Datei existiert nicht: {file_path}")
+        raise ValueError(f"Sources file does not exist: {file_path}")
     if not file_path.is_file():
-        raise ValueError(f"Quell-Datei ist kein gültiger Dateipfad: {file_path}")
+        raise ValueError(f"Sources file is not a regular file: {file_path}")
 
     paths: list[Path] = []
     for raw_line in file_path.read_text(encoding="utf-8-sig").splitlines():
@@ -52,9 +52,9 @@ def _validate_threshold(value: str) -> int:
     try:
         num = int(value)
     except ValueError as exc:
-        raise argparse.ArgumentTypeError("Muss eine ganze Zahl zwischen 0 und 64 sein.") from exc
+        raise argparse.ArgumentTypeError("Must be an integer between 0 and 64.") from exc
     if num < 0 or num > 64:
-        raise argparse.ArgumentTypeError("Muss zwischen 0 und 64 liegen.")
+        raise argparse.ArgumentTypeError("Must be between 0 and 64.")
     return num
 
 
@@ -62,9 +62,9 @@ def _validate_probability(value: str) -> float:
     try:
         num = float(value)
     except ValueError as exc:
-        raise argparse.ArgumentTypeError("Muss eine Zahl zwischen 0.0 und 1.0 sein.") from exc
+        raise argparse.ArgumentTypeError("Must be a number between 0.0 and 1.0.") from exc
     if num < 0.0 or num > 1.0:
-        raise argparse.ArgumentTypeError("Muss zwischen 0.0 und 1.0 liegen.")
+        raise argparse.ArgumentTypeError("Must be between 0.0 and 1.0.")
     return num
 
 
@@ -75,8 +75,8 @@ def _parse_meme_categories(raw: str | None) -> set[str]:
     invalid = cats - VALID_MEME_CATEGORIES
     if invalid:
         raise ValueError(
-            f"Unbekannte --meme-categories: {sorted(invalid)}. "
-            f"Erlaubt: {sorted(VALID_MEME_CATEGORIES)}"
+            f"Unknown --meme-categories: {sorted(invalid)}. "
+            f"Allowed: {sorted(VALID_MEME_CATEGORIES)}"
         )
     return cats or set(DEFAULT_MEME_CATEGORIES)
 
@@ -85,9 +85,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="photomanager",
         description=(
-            "Liest mehrere Ordner rekursiv ein, entfernt exakte Duplikate, erkennt optional "
-            "ähnliche Bilder und sortiert alle Bilder und Videos mit striktem Kollisionsschutz "
-            "in eine neue Ordnerstruktur."
+            "Recursively scans multiple folders, removes exact duplicates, optionally detects "
+            "similar images and non-photos (memes/screenshots/stickers), and sorts all images "
+            "and videos into a clean folder structure with strict collision protection."
         ),
     )
     parser.add_argument(
@@ -95,7 +95,7 @@ def build_parser() -> argparse.ArgumentParser:
         nargs="*",
         type=Path,
         default=[],
-        help="Ein oder mehrere Quellordner (werden rekursiv durchsucht).",
+        help="One or more source directories (scanned recursively).",
     )
     parser.add_argument(
         "-i",
@@ -104,8 +104,8 @@ def build_parser() -> argparse.ArgumentParser:
         type=Path,
         default=[],
         help=(
-            "Textdatei mit Quellordnern (ein Pfad pro Zeile; # Kommentare, "
-            "Leerzeilen und Anführungszeichen erlaubt; mehrfach angebbar)."
+            "Text file containing source directories (one path per line; # comments, "
+            "blank lines, and surrounding quotes allowed; repeatable)."
         ),
     )
     parser.add_argument(
@@ -115,216 +115,216 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         type=Path,
         help=(
-            "Zielordner für die sortierte Ordnerstruktur "
-            "(bei --quarantine-only optional, sonst gleich dem Quellordner)."
+            "Destination directory for the sorted folder structure "
+            "(optional with --quarantine-only; defaults to the source directory)."
         ),
     )
     parser.add_argument(
         "--mode",
         choices=[m.value for m in TransferMode],
         default=TransferMode.COPY.value,
-        help="Transfermodus: copy (Standard), move oder hardlink.",
+        help="Transfer mode: copy (default), move, or hardlink.",
     )
     parser.add_argument(
         "--structure",
         default="type/YYYY/MM",
         help=(
-            "Zielstruktur-Preset (Standard: type/YYYY/MM -> images/YYYY/MM und videos/YYYY/MM; "
-            "weitere: YYYY/MM, YYYY/MM/DD, YYYY/MM/type, type/YYYY/MM/DD) oder "
-            "eigenes Template mit {year}, {month}, {day}, {type}, {camera}, {ext}."
+            "Destination layout preset (default: type/YYYY/MM -> images/YYYY/MM and videos/YYYY/MM; "
+            "others: YYYY/MM, YYYY/MM/DD, YYYY/MM/type, type/YYYY/MM/DD) or a custom template "
+            "using {year}, {month}, {day}, {type}, {camera}, {ext}."
         ),
     )
     parser.add_argument(
         "--rename-pattern",
         default=None,
-        help="Optionales Umbenennungsmuster (ohne Endung), z.B. '{date}_{time}_{stem}'.",
+        help="Optional rename template (without extension), e.g. '{date}_{time}_{stem}'.",
     )
     parser.add_argument(
         "--lowercase-ext",
         action="store_true",
-        help="Dateiendungen im Ziel auf Kleinbuchstaben normalisieren.",
+        help="Normalize destination file extensions to lowercase.",
     )
     parser.add_argument(
         "--collision-style",
         choices=[c.value for c in CollisionStyle],
         default=CollisionStyle.COUNTER.value,
-        help="Kollisionssuffix: counter (_1, _2, ...) oder hash (_<sha8>).",
+        help="Collision suffix style: counter (_1, _2, ...) or hash (_<sha8>).",
     )
     parser.add_argument(
         "--date-fallback",
         choices=["mtime", "unknown"],
         default="mtime",
-        help="Fallback ohne EXIF/Video-/Dateinamen-Datum: mtime (Standard) oder unknown.",
+        help="Fallback when no EXIF/video/filename date is found: mtime (default) or unknown.",
     )
     parser.add_argument(
         "--dedup-backend",
         choices=["auto", "czkawka", "builtin"],
         default="auto",
-        help="Duplikat-Backend: auto (Standard), czkawka (Rust/BLAKE3) oder builtin (SHA-256).",
+        help="Deduplication backend: auto (default), czkawka (Rust/BLAKE3), or builtin (SHA-256).",
     )
     parser.add_argument(
         "--metadata-backend",
         choices=["auto", "hybrid", "exiftool", "builtin"],
         default="auto",
         help=(
-            "Metadaten-Backend: auto (Standard: hybrid bei installiertem ExifTool), "
-            "hybrid (Pillow + ExifTool-Batch), exiftool oder builtin (Pillow + ffprobe)."
+            "Metadata backend: auto (default: hybrid when ExifTool is installed), "
+            "hybrid (Pillow + ExifTool batch), exiftool, or builtin (Pillow + ffprobe)."
         ),
     )
     parser.add_argument(
         "--exiftool-path",
         default=None,
-        help="Optionaler Pfad zur exiftool-Binärdatei.",
+        help="Optional path to the exiftool executable.",
     )
     parser.add_argument(
         "--no-check-dest",
         action="store_true",
-        help="Vorhandene Dateien im Zielordner nicht vorab auf Duplikate prüfen.",
+        help="Do not check existing files in the destination folder for duplicates.",
     )
     parser.add_argument(
         "--duplicate-action",
         choices=[a.value for a in DuplicateAction],
         default=DuplicateAction.SKIP.value,
         help=(
-            "Aktion für exakte Duplikate: skip (Standard, bleiben in Quelle), "
-            "quarantine (in <dest>/_duplicates/) oder delete (sicheres Löschen nach Referenzprüfung)."
+            "Action for exact duplicates: skip (default, keep in source), "
+            "quarantine (move/copy to <dest>/_duplicates/), or delete (after reference check)."
         ),
     )
     parser.add_argument(
         "--detect-similar",
         action="store_true",
-        help="Optionale Erkennung ähnlicher Bilder aktivieren.",
+        help="Enable similar image detection.",
     )
     parser.add_argument(
         "--similar-backend",
         choices=["auto", "czkawka", "builtin"],
         default="auto",
-        help="Ähnlichkeits-Backend: auto (Standard), czkawka oder builtin (pHash/dHash).",
+        help="Similarity backend: auto (default), czkawka, or builtin (pHash/dHash).",
     )
     parser.add_argument(
         "--czkawka-path",
         default=None,
-        help="Optionaler Pfad zur czkawka_cli-Binärdatei.",
+        help="Optional path to the czkawka_cli executable.",
     )
     parser.add_argument(
         "--hash-algo",
         choices=["phash", "dhash"],
         default="phash",
-        help="Perceptual-Hash-Algorithmus für integrierte Erkennung (Standard: phash).",
+        help="Perceptual hash algorithm for built-in detection (default: phash).",
     )
     parser.add_argument(
         "--similarity-threshold",
         type=_validate_threshold,
         default=8,
-        help="Maximale Hamming-Distanz für Ähnlichkeit (0-64, Standard: 8).",
+        help="Maximum Hamming distance for similarity (0-64, default: 8).",
     )
     parser.add_argument(
         "--similar-action",
         choices=[a.value for a in SimilarAction],
         default=SimilarAction.REPORT.value,
-        help="Aktion für ähnliche Nicht-Keeper-Bilder: report (Standard), quarantine oder skip.",
+        help="Action for similar non-keeper images: report (default), quarantine, or skip.",
     )
     parser.add_argument(
         "--quarantine-memes",
         action="store_true",
-        help="Hybride Erkennung von Memes, Screenshots und Stickern aktivieren.",
+        help="Enable hybrid detection of memes, screenshots, and stickers.",
     )
     parser.add_argument(
         "--quarantine-only",
         action="store_true",
         help=(
-            "Bereits sortierten Ordner nachträglich nach Memes/Screenshots/Stickern durchsuchen "
-            "(impliziert --quarantine-memes; echte Fotos bleiben unverändert)."
+            "Scan an already sorted folder for memes/screenshots/stickers in place "
+            "(implies --quarantine-memes; real photos and videos are left untouched)."
         ),
     )
     parser.add_argument(
         "--meme-backend",
         choices=["auto", "clip", "heuristic"],
         default="auto",
-        help="Meme-Backend: auto (Standard: CLIP falls installiert), clip oder heuristic.",
+        help="Meme backend: auto (default: CLIP if installed), clip, or heuristic.",
     )
     parser.add_argument(
         "--meme-threshold",
         type=_validate_probability,
         default=0.65,
-        help="Wahrscheinlichkeitsschwelle für Meme-Quarantäne (0.0-1.0, Standard: 0.65).",
+        help="Probability threshold for meme quarantine (0.0-1.0, default: 0.65).",
     )
     parser.add_argument(
         "--meme-categories",
         default="memes,screenshots,stickers",
-        help="Kommagetrennte Kategorien: memes,screenshots,stickers,documents (Standard ohne documents).",
+        help="Comma-separated categories: memes,screenshots,stickers,documents (default omits documents).",
     )
     parser.add_argument(
         "--meme-action",
         choices=[a.value for a in SimilarAction],
         default=SimilarAction.QUARANTINE.value,
-        help="Aktion für erkannte Memes/Screenshots/Sticker: quarantine (Standard), report oder skip.",
+        help="Action for detected memes/screenshots/stickers: quarantine (default), report, or skip.",
     )
     parser.add_argument(
         "--clip-model",
         default=None,
-        help="Optionales OpenCLIP-Modell (z.B. 'MobileCLIP-S1:datacompdr' oder 'ViT-B-32:laion2b_s34b_b79k').",
+        help="Optional OpenCLIP model spec (e.g. 'MobileCLIP-S1:datacompdr' or 'ViT-B-32:laion2b_s34b_b79k').",
     )
     parser.add_argument(
         "--quarantine-report",
         type=Path,
         default=None,
-        help="Optionaler Pfad für den JSON-Bericht der Meme-Quarantäne.",
+        help="Optional path for the meme quarantine JSON report.",
     )
     parser.add_argument(
         "--include-ext",
         default=None,
-        help="Kommagetrennte Whitelist von Dateiendungen (z.B. 'jpg,png,mp4').",
+        help="Comma-separated whitelist of file extensions (e.g. 'jpg,png,mp4').",
     )
     parser.add_argument(
         "--exclude-ext",
         default=None,
-        help="Kommagetrennte Blacklist von Dateiendungen (z.B. 'gif,bmp').",
+        help="Comma-separated blacklist of file extensions (e.g. 'gif,bmp').",
     )
     parser.add_argument(
         "--follow-symlinks",
         action="store_true",
-        help="Symbolischen Verknüpfungen folgen (mit Zyklen-Schutz).",
+        help="Follow symbolic links (with cycle protection).",
     )
     parser.add_argument(
         "--remove-empty-dirs",
         action="store_true",
-        help="Leere Unterverzeichnisse in den Quellordnern nach dem Lauf entfernen (schützt Quell-Wurzelordner und Zielordner).",
+        help="Remove empty subdirectories from source folders after the run (protects source roots and destination).",
     )
     parser.add_argument(
         "-n",
         "--dry-run",
         action="store_true",
-        help="Nur simulieren – es werden keine Dateien kopiert, verschoben oder geschrieben.",
+        help="Simulate only — no files will be copied, moved, deleted, or written.",
     )
     parser.add_argument(
         "--report",
         type=Path,
         default=None,
-        help="Optionaler Pfad für vollständigen JSON-Ausführungsbericht.",
+        help="Optional path for the full JSON execution report.",
     )
     parser.add_argument(
         "--similar-report",
         type=Path,
         default=None,
-        help="Optionaler Pfad für den JSON-Bericht ähnlicher Bilder.",
+        help="Optional path for the similar-images JSON report.",
     )
     parser.add_argument(
         "--no-progress",
         action="store_true",
-        help="Fortschrittsbalken deaktivieren.",
+        help="Disable progress bars.",
     )
     parser.add_argument(
         "-v",
         "--verbose",
         action="store_true",
-        help="Ausführliche Einzelausgabe für alle Dateien.",
+        help="Show detailed per-file output.",
     )
     parser.add_argument(
         "-q",
         "--quiet",
         action="store_true",
-        help="Ausgabe auf Fehler und kompakte Zusammenfassung reduzieren.",
+        help="Reduce output to errors and a compact summary.",
     )
     parser.add_argument(
         "--version",
@@ -341,83 +341,83 @@ def _print_summary(summary: RunSummary, config: SortConfig) -> None:
         for item in summary.items:
             if limit is not None and shown >= limit:
                 remaining = len(summary.items) - shown
-                print(f"  ... ({remaining} weitere Einträge; nutze -v für alle)")
+                print(f"  ... ({remaining} more entries; use -v to show all)")
                 break
             if item.action == ActionType.SKIP_DUPLICATE:
-                print(f"  [DUPLIKAT]  {item.media.source_path} == {item.duplicate_of}")
+                print(f"  [DUPLICATE] {item.media.source_path} == {item.duplicate_of}")
             elif item.action == ActionType.QUARANTINE_DUPLICATE:
-                suffix = " [KOLLISION]" if item.collision_renamed else ""
-                print(f"  [DUP-QUARANTÄNE]{suffix} {item.media.source_path} -> {item.dest_path}")
+                suffix = " [COLLISION]" if item.collision_renamed else ""
+                print(f"  [DUP-QUARANTINE]{suffix} {item.media.source_path} -> {item.dest_path}")
             elif item.action == ActionType.DELETE_DUPLICATE:
-                verb = "DUP-DELETE-PLAN" if config.dry_run else "DUP-GELÖSCHT"
-                print(f"  [{verb}] {item.media.source_path} (Referenz: {item.duplicate_of})")
+                verb = "DUP-DELETE-PLAN" if config.dry_run else "DUP-DELETED"
+                print(f"  [{verb}] {item.media.source_path} (ref: {item.duplicate_of})")
             elif item.action == ActionType.SKIP_SIMILAR:
-                print(f"  [ÄHNLICH-SKIP G{item.similar_group_id}] {item.media.source_path}")
+                print(f"  [SIMILAR-SKIP G{item.similar_group_id}] {item.media.source_path}")
             elif item.action == ActionType.QUARANTINE_SIMILAR:
-                suffix = " [KOLLISION]" if item.collision_renamed else ""
-                print(f"  [QUARANTÄNE G{item.similar_group_id}]{suffix} {item.media.source_path} -> {item.dest_path}")
+                suffix = " [COLLISION]" if item.collision_renamed else ""
+                print(f"  [QUARANTINE G{item.similar_group_id}]{suffix} {item.media.source_path} -> {item.dest_path}")
             elif item.action == ActionType.QUARANTINE_MEME:
-                suffix = " [KOLLISION]" if item.collision_renamed else ""
-                print(f"  [MEME-QUARANTÄNE]{suffix} {item.media.source_path} -> {item.dest_path}")
+                suffix = " [COLLISION]" if item.collision_renamed else ""
+                print(f"  [MEME-QUARANTINE]{suffix} {item.media.source_path} -> {item.dest_path}")
             elif item.action == ActionType.SKIP_MEME:
                 print(f"  [MEME-SKIP] {item.media.source_path}")
             elif item.action == ActionType.ERROR:
-                print(f"  [FEHLER]    {item.media.source_path}: {item.error}")
+                print(f"  [ERROR]     {item.media.source_path}: {item.error}")
             else:
-                suffix = " [KOLLISION]" if item.collision_renamed else ""
+                suffix = " [COLLISION]" if item.collision_renamed else ""
                 verb = "PLAN" if config.dry_run else item.action.value.upper()
                 print(f"  [{verb}]{suffix} {item.media.source_path} -> {item.dest_path}")
             shown += 1
 
     if config.verbose or (config.dry_run and not config.quiet):
         if summary.removed_empty_dirs:
-            verb = "LEER-ORDNER-PLAN" if config.dry_run else "LEER-ORDNER-GELÖSCHT"
+            verb = "EMPTY-DIR-PLAN" if config.dry_run else "EMPTY-DIR-REMOVED"
             for rdir in summary.removed_empty_dirs[:25]:
                 print(f"  [{verb}] {rdir}")
             if len(summary.removed_empty_dirs) > 25:
-                print(f"  ... ({len(summary.removed_empty_dirs) - 25} weitere leere Ordner)")
+                print(f"  ... ({len(summary.removed_empty_dirs) - 25} more empty directories)")
 
     error_items = [i for i in summary.items if i.action == ActionType.ERROR]
     if error_items and not config.verbose:
-        print("--- Fehler ---")
+        print("--- Errors ---")
         for err_item in error_items[:50]:
-            print(f"  [FEHLER]    {err_item.media.source_path}: {err_item.error}")
+            print(f"  [ERROR]     {err_item.media.source_path}: {err_item.error}")
         if len(error_items) > 50:
-            print(f"  ... ({len(error_items) - 50} weitere Fehler; nutze -v für alle)")
+            print(f"  ... ({len(error_items) - 50} more errors; use -v to show all)")
 
-    header = "=== Zusammenfassung (DRY-RUN) ===" if config.dry_run else "=== Zusammenfassung ==="
+    header = "=== Summary (DRY-RUN) ===" if config.dry_run else "=== Summary ==="
     print(header)
     print(
-        f"Gescannt:           {summary.scanned_total} "
-        f"(Bilder: {summary.images_found}, Videos: {summary.videos_found}, ignoriert: {summary.ignored_files})"
+        f"Scanned:            {summary.scanned_total} "
+        f"(Images: {summary.images_found}, Videos: {summary.videos_found}, ignored: {summary.ignored_files})"
     )
-    transfer_label = "Geplant" if config.dry_run else "Übertragen"
-    print(f"{transfer_label}:         {summary.transferred} (Modus: {config.mode.value})")
+    transfer_label = "Planned:" if config.dry_run else "Transferred:"
+    print(f"{transfer_label:<20}{summary.transferred} (mode: {config.mode.value})")
     if config.duplicate_action != DuplicateAction.SKIP:
         print(
-            f"Exakte Duplikate:   {summary.exact_duplicates} "
-            f"(Quarantäne: {summary.duplicates_quarantined}, gelöscht: {summary.duplicates_deleted})"
+            f"Exact duplicates:   {summary.exact_duplicates} "
+            f"(quarantined: {summary.duplicates_quarantined}, deleted: {summary.duplicates_deleted})"
         )
     else:
-        print(f"Exakte Duplikate:   {summary.exact_duplicates}")
-    print(f"Kollisionen gelöst: {summary.collisions_resolved}")
+        print(f"Exact duplicates:   {summary.exact_duplicates}")
+    print(f"Collisions resolved: {summary.collisions_resolved}")
     if config.detect_similar:
         print(
-            f"Ähnliche Gruppen:   {summary.similar_groups} "
-            f"(Quarantäne: {summary.similar_quarantined}, übersprungen: {summary.similar_skipped})"
+            f"Similar groups:     {summary.similar_groups} "
+            f"(quarantined: {summary.similar_quarantined}, skipped: {summary.similar_skipped})"
         )
     if config.quarantine_memes:
         print(
-            f"Memes/Nicht-Fotos:  {summary.memes_detected} "
-            f"(Quarantäne: {summary.memes_quarantined}, übersprungen: {summary.memes_skipped})"
+            f"Memes/Non-photos:   {summary.memes_detected} "
+            f"(quarantined: {summary.memes_quarantined}, skipped: {summary.memes_skipped})"
         )
     if config.remove_empty_dirs:
-        print(f"Leere Ordner:       {summary.empty_dirs_removed}")
-    print(f"Fehler:             {summary.errors}")
+        print(f"Empty directories:  {summary.empty_dirs_removed}")
+    print(f"Errors:             {summary.errors}")
     print(
         f"Backends:           Dedup={summary.dedup_backend_used} | "
-        f"Metadaten={summary.metadata_backend_used} | "
-        f"Ähnlichkeit={summary.similar_backend_used} | "
+        f"Metadata={summary.metadata_backend_used} | "
+        f"Similarity={summary.similar_backend_used} | "
         f"Memes={summary.meme_backend_used}"
     )
 
@@ -442,22 +442,22 @@ def main(argv: Sequence[str] | None = None) -> int:
         for sf in args.sources_file:
             all_sources.extend(load_sources_from_file(sf))
     except ValueError as exc:
-        print(f"Fehler: {exc}", file=sys.stderr)
+        print(f"Error: {exc}", file=sys.stderr)
         return 2
 
     if not all_sources:
-        parser.error("Mindestens ein Quellordner (als Argument oder via --sources-file) ist erforderlich.")
+        parser.error("At least one source directory (positional or via --sources-file) is required.")
 
     if args.dest is None:
         if args.quarantine_only:
             args.dest = all_sources[0]
         else:
-            parser.error("Das Argument -o/--dest ist erforderlich (außer bei --quarantine-only).")
+            parser.error("Argument -o/--dest is required (except with --quarantine-only).")
 
     try:
         meme_cats = _parse_meme_categories(args.meme_categories)
     except ValueError as exc:
-        print(f"Fehler: {exc}", file=sys.stderr)
+        print(f"Error: {exc}", file=sys.stderr)
         return 2
 
     config = SortConfig(
@@ -503,10 +503,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         summary = run_pipeline(config)
     except (ValueError, RuntimeError) as exc:
-        print(f"Fehler: {exc}", file=sys.stderr)
+        print(f"Error: {exc}", file=sys.stderr)
         return 2
     except KeyboardInterrupt:
-        print("\nAbbruch durch Benutzer.", file=sys.stderr)
+        print("\nAborted by user.", file=sys.stderr)
         return 130
 
     _print_summary(summary, config)

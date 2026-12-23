@@ -74,7 +74,7 @@ def render_target_dir(dest: Path, media: MediaFile, structure: str) -> Path:
         rendered = template.format(**tokens)
     except KeyError as exc:
         raise ValueError(
-            f"Unbekannter Platzhalter in --structure '{structure}': {exc}"
+            f"Unknown placeholder in --structure '{structure}': {exc}"
         ) from exc
 
     parts = [
@@ -118,7 +118,7 @@ def build_filename(
         )
     except KeyError as exc:
         raise ValueError(
-            f"Unbekannter Platzhalter in --rename-pattern '{rename_pattern}': {exc}"
+            f"Unknown placeholder in --rename-pattern '{rename_pattern}': {exc}"
         ) from exc
 
     return f"{sanitize_component(new_stem, fallback=stem_clean)}{ext}"
@@ -298,12 +298,12 @@ def transfer_file(
                             except OSError:
                                 pass
                             raise OSError(
-                                f"Größenprüfung nach Kopie fehlgeschlagen für {current_dest}"
+                                f"Post-copy size verification failed for {current_dest}"
                             ) from exc
                 os.unlink(src)
                 return current_dest, collision_renamed, None
 
-            raise ValueError(f"Unbekannter Transfermodus: {mode}")
+            raise ValueError(f"Unknown transfer mode: {mode}")
         except FileExistsError:
             # Race Condition: Pfad wurde inzwischen von außen angelegt -> neu auflösen
             resolved, renamed, dup_of = registry.resolve_target(
@@ -318,7 +318,7 @@ def transfer_file(
             current_dest = resolved
             collision_renamed = collision_renamed or renamed
 
-    raise RuntimeError(f"Konnte keinen freien Zielpfad für {src} finden (nach {max_retries} Versuchen).")
+    raise RuntimeError(f"Could not find a free destination path for {src} after {max_retries} attempts.")
 
 
 def _is_same_or_under(path_norm: str, base_norm: str) -> bool:
