@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import os
+import threading
+from collections.abc import Callable
 from pathlib import Path
 
 from photomanager.hashing import deduplicate_exact
@@ -80,8 +82,63 @@ def _collect_planned_removed_files(summary: RunSummary, mode: TransferMode) -> s
     return removed
 
 
-def _run_quarantine_only(config: SortConfig, summary: RunSummary, show_progress: bool) -> RunSummary:
+class PipelineCancelled(Exception):
+    """Raised when a running pipeline is cancelled via cancel_event."""
+
+
+ProgressCallback = Callable[[str, int, int, str], None]
+
+
+def _check_cancel(cancel_event: threading.Event | None) -> None:
+    if cancel_event is not None and cancel_event.is_set():
+        raise PipelineCancelled("Run cancelled by user.")
+
+
+class _StageProgress:
+    """Bridges optional tqdm CLI bar and optional GUI progress callback."""
+
+    def __init__(
+        self,
+        stage: str,
+        total: int,
+        desc: str,
+        show_tqdm: bool,
+        on_progress: ProgressCallback | None,
+        cancel_event: threading.Event | None = None,
+    ) -> None:
+        self.stage = stage
+        self.total = max(0, total)
+        self.current = 0
+        self.desc = desc
+        self.on_progress = on_progress
+        self.cancel_event = cancel_event
+        self.bar = _make_progress(self.total, desc, show_tqdm)
+        if self.on_progress is not None:
+            self.on_progress(self.stage, 0, self.total, desc)
+
+    def update(self, n: int = 1, detail: str | None = None) -> None:
+        _check_cancel(self.cancel_event)
+        self.current += n
+        if self.bar is not None:
+            self.bar.update(n)
+        if self.on_progress is not None:
+            self.on_progress(self.stage, self.current, self.total, detail or self.desc)
+
+    def close(self) -> None:
+        _close_progress(self.bar)
+
+
+def _run_quarantine_only(
+    config: SortConfig,
+    summary: RunSummary,
+    show_progress: bool,
+    on_progress: ProgressCallback | None = None,
+    cancel_event: threading.Event | None = None,
+) -> RunSummary:
     """Räumt Memes/Screenshots/Sticker nachträglich in einem bereits sortierten Ordner auf."""
+    _check_cancel(cancel_event)
+    if on_progress:
+        on_progress("scan", 0, 0, "Scanning sorted folder...")
     scanned, ignored_count = scan_sources(
         sources=config.sources,
         dest=config.dest,
@@ -98,23 +155,26 @@ def _run_quarantine_only(config: SortConfig, summary: RunSummary, show_progress:
 
     images = [m for m in scanned if m.media_type == MediaType.IMAGE]
     if not images:
+        if on_progress:
+            on_progress("done", 0, 0, "No images found.")
         return summary
 
     # Metadaten für Kamera-EXIF-Fast-Pass
-    pbar = _make_progress(len(images), "Metadata", show_progress)
+    prog = _StageProgress("metadata", len(images), "Metadata", show_progress, on_progress, cancel_event)
     try:
         meta_used = extract_metadata_batch(
             files=images,
             backend=config.metadata_backend,
             exiftool_path=config.exiftool_path,
             date_fallback=config.date_fallback,
-            progress=(lambda n, _d: pbar.update(n)) if pbar else None,
+            progress=(lambda n, d: prog.update(n, d)),
         )
     finally:
-        _close_progress(pbar)
+        prog.close()
     summary.metadata_backend_used = meta_used
 
-    pbar = _make_progress(len(images), "Meme check", show_progress)
+    _check_cancel(cancel_event)
+    prog = _StageProgress("memes", len(images), "Meme check", show_progress, on_progress, cancel_event)
     try:
         flagged, meme_used = detect_non_photos(
             files=images,
@@ -122,10 +182,10 @@ def _run_quarantine_only(config: SortConfig, summary: RunSummary, show_progress:
             threshold=config.meme_threshold,
             categories=config.meme_categories,
             clip_model=config.clip_model,
-            progress=(lambda n, _d: pbar.update(n)) if pbar else None,
+            progress=(lambda n, d: prog.update(n, d)),
         )
     finally:
-        _close_progress(pbar)
+        prog.close()
     summary.meme_backend_used = meme_used
     summary.memes_detected = len(flagged)
 
@@ -199,9 +259,12 @@ def _run_quarantine_only(config: SortConfig, summary: RunSummary, show_progress:
             summary.memes_quarantined += 1
             summary.transferred += 1
     else:
-        pbar = _make_progress(len(planned_transfers), "Quarantine", show_progress)
+        prog = _StageProgress(
+            "transfer", len(planned_transfers), "Quarantine", show_progress, on_progress, cancel_event
+        )
         try:
             for item, res in planned_transfers:
+                _check_cancel(cancel_event)
                 assert item.dest_path is not None
                 try:
                     final_path, was_renamed, dup_of = transfer_file(
@@ -230,10 +293,9 @@ def _run_quarantine_only(config: SortConfig, summary: RunSummary, show_progress:
                     item.error = f"Transfer error: {exc}"
                     summary.errors += 1
                 finally:
-                    if pbar:
-                        pbar.update(1)
+                    prog.update(1)
         finally:
-            _close_progress(pbar)
+            prog.close()
 
         if config.quarantine_report_path or summary.meme_results:
             q_path = config.quarantine_report_path or (config.dest / "quarantine_report.json")
@@ -267,18 +329,29 @@ def _run_quarantine_only(config: SortConfig, summary: RunSummary, show_progress:
     if config.report_path is not None:
         _write_json(config.report_path, summary.to_dict())
 
+    if on_progress:
+        on_progress("done", summary.transferred, summary.scanned_total, "Completed.")
     return summary
 
 
-def run_pipeline(config: SortConfig) -> RunSummary:
+def run_pipeline(
+    config: SortConfig,
+    on_progress: ProgressCallback | None = None,
+    cancel_event: threading.Event | None = None,
+) -> RunSummary:
     """Führt Scan, Deduplizierung, Metadaten, optionale Meme-/Ähnlichkeitsprüfung und Sortierung aus."""
     show_progress = not config.no_progress and not config.quiet
     summary = RunSummary(dry_run=config.dry_run)
 
     if config.quarantine_only:
-        return _run_quarantine_only(config, summary, show_progress)
+        return _run_quarantine_only(
+            config, summary, show_progress, on_progress=on_progress, cancel_event=cancel_event
+        )
 
     # 1. Rekursiver Scan aller Quellordner
+    _check_cancel(cancel_event)
+    if on_progress:
+        on_progress("scan", 0, 0, "Scanning source directories...")
     scanned, ignored_count = scan_sources(
         sources=config.sources,
         dest=config.dest,
@@ -293,6 +366,8 @@ def run_pipeline(config: SortConfig) -> RunSummary:
 
     if not scanned:
         if config.remove_empty_dirs:
+            if on_progress:
+                on_progress("empty_dirs", 0, 0, "Removing empty directories...")
             removed_dirs = remove_empty_directories(
                 roots=config.sources,
                 dest=config.dest,
@@ -303,10 +378,13 @@ def run_pipeline(config: SortConfig) -> RunSummary:
             summary.empty_dirs_removed = len(removed_dirs)
         if config.report_path is not None:
             _write_json(config.report_path, summary.to_dict())
+        if on_progress:
+            on_progress("done", 0, 0, "No media files found.")
         return summary
 
     # 2. Exakte Duplikaterkennung (Czkawka dup oder multithreaded SHA-256)
-    pbar = _make_progress(len(scanned), "Deduplicating", show_progress)
+    _check_cancel(cancel_event)
+    prog = _StageProgress("dedup", len(scanned), "Deduplicating", show_progress, on_progress, cancel_event)
     try:
         unique_files, dup_items, dedup_used = deduplicate_exact(
             files=scanned,
@@ -317,10 +395,10 @@ def run_pipeline(config: SortConfig) -> RunSummary:
             sources=config.sources,
             dest=config.dest,
             check_dest=config.check_dest,
-            progress=(lambda n, _d: pbar.update(n)) if pbar else None,
+            progress=(lambda n, d: prog.update(n, d)),
         )
     finally:
-        _close_progress(pbar)
+        prog.close()
     summary.dedup_backend_used = dedup_used
 
     summary.items.extend(dup_items)
@@ -331,24 +409,26 @@ def run_pipeline(config: SortConfig) -> RunSummary:
             summary.errors += 1
 
     # 3. Metadaten- und Datums-Extraktion (hybrid: Pillow + ExifTool-Batch)
-    pbar = _make_progress(len(unique_files), "Metadata", show_progress)
+    _check_cancel(cancel_event)
+    prog = _StageProgress("metadata", len(unique_files), "Metadata", show_progress, on_progress, cancel_event)
     try:
         meta_used = extract_metadata_batch(
             files=unique_files,
             backend=config.metadata_backend,
             exiftool_path=config.exiftool_path,
             date_fallback=config.date_fallback,
-            progress=(lambda n, _d: pbar.update(n)) if pbar else None,
+            progress=(lambda n, d: prog.update(n, d)),
         )
     finally:
-        _close_progress(pbar)
+        prog.close()
     summary.metadata_backend_used = meta_used
 
     # 3b. Optionale hybride Meme-/Screenshot-/Sticker-Erkennung (vor Ähnlichkeitserkennung)
     meme_flagged: dict[str, MemeResult] = {}
     if config.quarantine_memes:
+        _check_cancel(cancel_event)
         img_count = sum(1 for m in unique_files if m.media_type == MediaType.IMAGE)
-        pbar = _make_progress(img_count, "Meme check", show_progress)
+        prog = _StageProgress("memes", img_count, "Meme check", show_progress, on_progress, cancel_event)
         try:
             meme_flagged, meme_used = detect_non_photos(
                 files=unique_files,
@@ -356,10 +436,10 @@ def run_pipeline(config: SortConfig) -> RunSummary:
                 threshold=config.meme_threshold,
                 categories=config.meme_categories,
                 clip_model=config.clip_model,
-                progress=(lambda n, _d: pbar.update(n)) if pbar else None,
+                progress=(lambda n, d: prog.update(n, d)),
             )
         finally:
-            _close_progress(pbar)
+            prog.close()
         summary.meme_backend_used = meme_used
         summary.memes_detected = len(meme_flagged)
         summary.meme_results = list(meme_flagged.values())
@@ -367,6 +447,7 @@ def run_pipeline(config: SortConfig) -> RunSummary:
     # 4. Optionale Ähnlichkeitserkennung für Bilder (Czkawka image oder paralleles pHash/dHash)
     non_keeper_map: dict[str, int] = {}
     if config.detect_similar:
+        _check_cancel(cancel_event)
         sim_candidates = [
             m
             for m in unique_files
@@ -377,7 +458,7 @@ def run_pipeline(config: SortConfig) -> RunSummary:
             )
         ]
         img_count = sum(1 for m in sim_candidates if m.media_type == MediaType.IMAGE)
-        pbar = _make_progress(img_count, "Similarity", show_progress)
+        prog = _StageProgress("similar", img_count, "Similarity", show_progress, on_progress, cancel_event)
         try:
             groups, sim_used = detect_similar_images(
                 files=sim_candidates,
@@ -386,10 +467,10 @@ def run_pipeline(config: SortConfig) -> RunSummary:
                 hash_algo=config.hash_algo,
                 threshold=config.similarity_threshold,
                 sources=config.sources,
-                progress=(lambda n, _d: pbar.update(n)) if pbar else None,
+                progress=(lambda n, d: prog.update(n, d)),
             )
         finally:
-            _close_progress(pbar)
+            prog.close()
         summary.similar_backend_used = sim_used
 
         summary.similar_group_list = groups
@@ -502,9 +583,12 @@ def run_pipeline(config: SortConfig) -> RunSummary:
                     mr.dest_path = item.dest_path
             summary.transferred += 1
     else:
-        pbar = _make_progress(len(planned_transfers), "Sorting", show_progress)
+        prog = _StageProgress(
+            "transfer", len(planned_transfers), "Sorting", show_progress, on_progress, cancel_event
+        )
         try:
             for item in planned_transfers:
+                _check_cancel(cancel_event)
                 assert item.dest_path is not None
                 src_key = _norm_key(item.media.source_path)
                 try:
@@ -544,18 +628,21 @@ def run_pipeline(config: SortConfig) -> RunSummary:
                     failed_transfer_keys.add(src_key)
                     summary.errors += 1
                 finally:
-                    if pbar:
-                        pbar.update(1)
+                    prog.update(1)
         finally:
-            _close_progress(pbar)
+            prog.close()
 
     # 7b. Nachbearbeitung exakter Duplikate (erst NACH erfolgreichem Keeper-Transfer!)
     if config.duplicate_action != DuplicateAction.SKIP:
+        _check_cancel(cancel_event)
         dup_candidates = [i for i in summary.items if i.action == ActionType.SKIP_DUPLICATE]
         if config.duplicate_action == DuplicateAction.QUARANTINE:
-            pbar = _make_progress(len(dup_candidates), "Duplicates", show_progress)
+            prog = _StageProgress(
+                "duplicates", len(dup_candidates), "Duplicates", show_progress, on_progress, cancel_event
+            )
             try:
                 for item in dup_candidates:
+                    _check_cancel(cancel_event)
                     try:
                         filename = build_filename(
                             item.media,
@@ -601,10 +688,9 @@ def run_pipeline(config: SortConfig) -> RunSummary:
                         item.error = f"Duplicate quarantine error: {exc}"
                         summary.errors += 1
                     finally:
-                        if pbar:
-                            pbar.update(1)
+                        prog.update(1)
             finally:
-                _close_progress(pbar)
+                prog.close()
         elif config.duplicate_action == DuplicateAction.DELETE:
             for item in dup_candidates:
                 orig_ref = item.duplicate_of
@@ -724,4 +810,6 @@ def run_pipeline(config: SortConfig) -> RunSummary:
     if config.report_path is not None:
         _write_json(config.report_path, summary.to_dict())
 
+    if on_progress:
+        on_progress("done", summary.transferred, summary.scanned_total, "Completed.")
     return summary

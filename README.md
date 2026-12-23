@@ -79,6 +79,23 @@ python -m pip install -e ".[progress,heif,fast,ai]"
 | **Czkawka** (`qarmin.czkawka.cli` / `windows_czkawka_cli`) | Very fast exact & visual duplicate detection in Rust (multithreaded + cache) | Automatic fallback to multithreaded SHA-256 / pHash |
 | **FFmpeg / ffprobe** | Video metadata in `builtin` mode | Fallback to filename date / `mtime` |
 
+## Web GUI
+
+Start the built-in local web interface (no extra dependencies, binds strictly to `127.0.0.1`):
+
+```powershell
+# Launch Web GUI and open it in your default browser
+photomanager-gui
+
+# Or pre-select an existing sorted folder for instant Quarantine / Similar review
+photomanager-gui --dest "D:\Sorted"
+```
+
+The Web GUI provides:
+- **Sort & Organize**: native folder picker & `sources.txt` loader, all sorting/dedup/similarity/meme options, Dry-Run, live progress bar, and cancel button.
+- **Quarantine Review**: filterable gallery of `_quarantine/` (`memes`, `screenshots`, `stickers`, `documents`) sorted by lowest confidence first, lightbox preview (`←`/`→`/`Esc`), bulk select, 1-click **Restore to Photos**, and safe **Delete**.
+- **Similar Review**: side-by-side comparison of `_similar/` pairs (highest distance first), 1-click **Keep Both (Restore)**, **Delete**, and bulk delete for exact `dist = 0` duplicates.
+
 ## Usage Examples
 
 ### 1. Dry-run preview

@@ -21,6 +21,10 @@ ai = ["open-clip-torch>=2.24", "torch>=2.0"]
 
 [project.scripts]
 photomanager = "photomanager.cli:main"
+photomanager-gui = "photomanager.web:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+photomanager = ["web_ui.html"]

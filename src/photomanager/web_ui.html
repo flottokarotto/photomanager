@@ -1,0 +1,1067 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>photomanager — Local Web GUI</title>
+<style>
+  :root {
+    --bg: #0e1116;
+    --panel: #161b24;
+    --panel-2: #1d2431;
+    --border: #2a3446;
+    --text: #e6edf6;
+    --muted: #8b99b0;
+    --accent: #4f9cf9;
+    --accent-hover: #6cb0ff;
+    --ok: #2ecc71;
+    --warn: #f59e0b;
+    --danger: #ef4444;
+    --radius: 10px;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    line-height: 1.45;
+  }
+  header {
+    position: sticky;
+    top: 0;
+    z-index: 20;
+    background: rgba(14, 17, 22, 0.92);
+    backdrop-filter: blur(8px);
+    border-bottom: 1px solid var(--border);
+    padding: 12px 24px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 16px;
+    justify-content: space-between;
+  }
+  .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 18px; }
+  .brand span.ver { font-size: 12px; color: var(--muted); font-weight: 500; }
+  .badges { display: flex; gap: 8px; flex-wrap: wrap; }
+  .badge {
+    font-size: 11px;
+    padding: 3px 9px;
+    border-radius: 999px;
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    color: var(--muted);
+  }
+  .badge.on { color: #b7f5cf; border-color: rgba(46, 204, 113, 0.45); background: rgba(46, 204, 113, 0.12); }
+  nav.tabs { display: flex; gap: 6px; }
+  nav.tabs button {
+    background: transparent;
+    color: var(--muted);
+    border: 1px solid transparent;
+    padding: 8px 14px;
+    border-radius: 8px;
+    cursor: pointer;
+    font-size: 14px;
+    font-weight: 600;
+  }
+  nav.tabs button:hover { color: var(--text); background: var(--panel); }
+  nav.tabs button.active { color: var(--text); background: var(--panel-2); border-color: var(--border); }
+
+  main { max-width: 1360px; margin: 0 auto; padding: 20px 24px 60px; }
+  .tab-pane { display: none; }
+  .tab-pane.active { display: block; }
+
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 18px;
+    margin-bottom: 16px;
+  }
+  .card h2 { margin: 0 0 12px; font-size: 15px; font-weight: 700; color: var(--text); }
+  .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px; }
+  .grid-3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; }
+  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .grow { flex: 1; min-width: 180px; }
+
+  label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+  label.inline { display: inline-flex; align-items: center; gap: 6px; margin: 0; color: var(--text); font-size: 13px; cursor: pointer; }
+  input[type="text"], select {
+    width: 100%;
+    background: var(--bg);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    padding: 8px 10px;
+    font-size: 13px;
+  }
+  input[type="range"] { width: 100%; accent-color: var(--accent); }
+  input[type="checkbox"] { accent-color: var(--accent); width: 15px; height: 15px; }
+
+  button.btn {
+    background: var(--panel-2);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    padding: 8px 14px;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  button.btn:hover:not(:disabled) { border-color: var(--accent); }
+  button.btn:disabled { opacity: 0.45; cursor: not-allowed; }
+  button.btn.primary { background: var(--accent); color: #08121f; border-color: var(--accent); }
+  button.btn.primary:hover:not(:disabled) { background: var(--accent-hover); }
+  button.btn.ok { background: rgba(46, 204, 113, 0.16); color: #9cf5be; border-color: rgba(46, 204, 113, 0.45); }
+  button.btn.danger { background: rgba(239, 68, 68, 0.15); color: #fca5a5; border-color: rgba(239, 68, 68, 0.45); }
+  button.btn.sm { padding: 5px 10px; font-size: 12px; }
+
+  .source-list { list-style: none; margin: 10px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+  .source-list li {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    padding: 6px 10px;
+    font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+    font-size: 12px;
+    word-break: break-all;
+  }
+
+  .progress-wrap { margin-top: 12px; }
+  .progress-bar {
+    height: 12px;
+    border-radius: 999px;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    overflow: hidden;
+  }
+  .progress-fill { height: 100%; width: 0%; background: var(--accent); transition: width 0.25s ease; }
+  .progress-meta { display: flex; justify-content: space-between; font-size: 12px; color: var(--muted); margin-top: 6px; }
+
+  .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(125px, 1fr)); gap: 10px; margin-top: 14px; }
+  .kpi {
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 10px 12px;
+  }
+  .kpi .val { font-size: 20px; font-weight: 700; }
+  .kpi .lbl { font-size: 11px; color: var(--muted); }
+  .log-box {
+    margin-top: 12px;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 10px;
+    font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+    font-size: 12px;
+    max-height: 170px;
+    overflow-y: auto;
+    color: var(--muted);
+    white-space: pre-wrap;
+  }
+
+  /* Quarantine review */
+  .pills { display: flex; gap: 6px; flex-wrap: wrap; }
+  .pill {
+    padding: 5px 12px;
+    border-radius: 999px;
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    color: var(--muted);
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .pill.active { background: var(--accent); color: #08121f; border-color: var(--accent); }
+
+  .gallery {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+    gap: 12px;
+    margin-top: 14px;
+  }
+  .q-card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+  }
+  .q-card.selected { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+  .q-thumb {
+    position: relative;
+    aspect-ratio: 4 / 3;
+    background: #0a0d12;
+    cursor: zoom-in;
+    overflow: hidden;
+  }
+  .q-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .q-check {
+    position: absolute;
+    top: 8px;
+    left: 8px;
+    width: 20px;
+    height: 20px;
+    cursor: pointer;
+    accent-color: var(--accent);
+  }
+  .q-cat {
+    position: absolute;
+    top: 8px;
+    right: 8px;
+    font-size: 10px;
+    font-weight: 700;
+    padding: 2px 7px;
+    border-radius: 999px;
+    background: rgba(14, 17, 22, 0.85);
+    border: 1px solid var(--border);
+  }
+  .q-body { padding: 10px; font-size: 12px; flex: 1; display: flex; flex-direction: column; gap: 6px; }
+  .q-name { font-weight: 600; word-break: break-all; }
+  .q-meta { color: var(--muted); font-size: 11px; }
+  .q-actions { display: flex; gap: 6px; margin-top: auto; }
+  .q-actions button { flex: 1; }
+
+  /* Similar review */
+  .sim-group {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 14px;
+    margin-bottom: 14px;
+  }
+  .sim-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; flex-wrap: wrap; gap: 8px; }
+  .dist-badge {
+    font-size: 11px;
+    font-weight: 700;
+    padding: 2px 9px;
+    border-radius: 999px;
+    background: rgba(46, 204, 113, 0.14);
+    color: #9cf5be;
+    border: 1px solid rgba(46, 204, 113, 0.4);
+  }
+  .dist-badge.warn { background: rgba(245, 158, 11, 0.16); color: #fcd34d; border-color: rgba(245, 158, 11, 0.45); }
+  .dist-badge.high { background: rgba(239, 68, 68, 0.18); color: #fca5a5; border-color: rgba(239, 68, 68, 0.5); }
+  .sim-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; }
+  .sim-tile {
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+  }
+  .sim-tile.keeper { border-color: rgba(46, 204, 113, 0.55); }
+  .sim-img-wrap { aspect-ratio: 4 / 3; background: #0a0d12; cursor: zoom-in; }
+  .sim-img-wrap img { width: 100%; height: 100%; object-fit: contain; display: block; }
+  .sim-info { padding: 10px; font-size: 12px; display: flex; flex-direction: column; gap: 6px; flex: 1; }
+
+  /* Lightbox */
+  #lightbox {
+    display: none;
+    position: fixed;
+    inset: 0;
+    z-index: 100;
+    background: rgba(6, 8, 12, 0.94);
+    align-items: center;
+    justify-content: center;
+    flex-direction: column;
+    padding: 20px;
+    gap: 12px;
+  }
+  #lightbox.open { display: flex; }
+  #lightbox img { max-width: 92vw; max-height: 76vh; border-radius: 8px; border: 1px solid var(--border); object-fit: contain; }
+  #lb-caption { font-size: 13px; color: var(--text); text-align: center; }
+
+  #toast {
+    position: fixed;
+    bottom: 20px;
+    right: 20px;
+    z-index: 120;
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    color: var(--text);
+    padding: 10px 16px;
+    border-radius: 8px;
+    font-size: 13px;
+    display: none;
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+  }
+  #toast.show { display: block; }
+  .empty-state { text-align: center; padding: 36px 20px; color: var(--muted); }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <span>photomanager</span>
+    <span class="ver" id="app-ver"></span>
+  </div>
+  <nav class="tabs">
+    <button data-tab="sort" class="active">Sort &amp; Organize</button>
+    <button data-tab="quarantine">Quarantine Review</button>
+    <button data-tab="similar">Similar Review</button>
+  </nav>
+  <div class="badges" id="env-badges"></div>
+</header>
+
+<main>
+  <!-- TAB 1: SORT & ORGANIZE -->
+  <section id="tab-sort" class="tab-pane active">
+    <div class="card">
+      <h2>1. Source &amp; Destination Folders</h2>
+      <div class="row">
+        <input id="manual-source" class="grow" type="text" placeholder="Add source folder path manually (e.g. D:\Photos_Old)">
+        <button class="btn" id="btn-add-source">Add</button>
+        <button class="btn" id="btn-pick-folder">+ Browse Folder</button>
+        <button class="btn" id="btn-pick-file">+ Load sources.txt</button>
+      </div>
+      <ul class="source-list" id="source-list"></ul>
+      <div style="margin-top: 14px;">
+        <label for="dest-input">Destination Directory</label>
+        <div class="row">
+          <input id="dest-input" class="grow" type="text" placeholder="e.g. D:\Sorted">
+          <button class="btn" id="btn-pick-dest">Browse</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="grid-2">
+      <div class="card">
+        <h2>2. Sorting &amp; Deduplication</h2>
+        <div class="grid-3">
+          <div>
+            <label for="opt-mode">Transfer Mode</label>
+            <select id="opt-mode">
+              <option value="copy">copy (safe default)</option>
+              <option value="move">move</option>
+              <option value="hardlink">hardlink</option>
+            </select>
+          </div>
+          <div>
+            <label for="opt-structure">Folder Structure</label>
+            <select id="opt-structure">
+              <option value="type/YYYY/MM">type/YYYY/MM (images/ &amp; videos/)</option>
+              <option value="type/YYYY/MM/DD">type/YYYY/MM/DD</option>
+              <option value="YYYY/MM">YYYY/MM</option>
+              <option value="YYYY/MM/DD">YYYY/MM/DD</option>
+              <option value="YYYY/MM/type">YYYY/MM/type</option>
+            </select>
+          </div>
+          <div>
+            <label for="opt-dup-action">Exact Duplicates</label>
+            <select id="opt-dup-action">
+              <option value="skip">skip (keep in source)</option>
+              <option value="quarantine">quarantine (_duplicates/)</option>
+              <option value="delete">delete (after ref check)</option>
+            </select>
+          </div>
+          <div>
+            <label for="opt-collision">Collision Style</label>
+            <select id="opt-collision">
+              <option value="counter">counter (_1, _2, ...)</option>
+              <option value="hash">hash (_&lt;sha8&gt;)</option>
+            </select>
+          </div>
+          <div>
+            <label for="opt-date-fallback">Date Fallback</label>
+            <select id="opt-date-fallback">
+              <option value="mtime">mtime</option>
+              <option value="unknown">unknown (Unknown_Date)</option>
+            </select>
+          </div>
+          <div>
+            <label for="opt-dedup-backend">Dedup Backend</label>
+            <select id="opt-dedup-backend">
+              <option value="auto">auto</option>
+              <option value="czkawka">czkawka</option>
+              <option value="builtin">builtin</option>
+            </select>
+          </div>
+        </div>
+        <div class="row" style="margin-top: 12px; gap: 16px;">
+          <label class="inline"><input type="checkbox" id="opt-remove-empty"> Remove empty source folders</label>
+          <label class="inline"><input type="checkbox" id="opt-lowercase-ext"> Lowercase extensions</label>
+          <label class="inline"><input type="checkbox" id="opt-quarantine-only"> Quarantine-only (in-place)</label>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>3. Similar Images &amp; Meme Quarantine</h2>
+        <label class="inline" style="margin-bottom: 8px;"><input type="checkbox" id="opt-detect-similar" checked> Detect similar images</label>
+        <div class="grid-3" style="margin-bottom: 14px;">
+          <div>
+            <label>Threshold: <strong id="sim-thr-val">5</strong></label>
+            <input type="range" id="opt-sim-thr" min="0" max="20" step="1" value="5">
+          </div>
+          <div>
+            <label for="opt-sim-action">Similar Action</label>
+            <select id="opt-sim-action">
+              <option value="quarantine">quarantine (_similar/)</option>
+              <option value="report">report only</option>
+              <option value="skip">skip</option>
+            </select>
+          </div>
+          <div>
+            <label for="opt-sim-backend">Similar Backend</label>
+            <select id="opt-sim-backend">
+              <option value="auto">auto</option>
+              <option value="czkawka">czkawka</option>
+              <option value="builtin">builtin</option>
+            </select>
+          </div>
+        </div>
+
+        <label class="inline" style="margin-bottom: 8px;"><input type="checkbox" id="opt-quarantine-memes" checked> Quarantine memes / screenshots / stickers</label>
+        <div class="grid-3">
+          <div>
+            <label>Threshold: <strong id="meme-thr-val">0.65</strong></label>
+            <input type="range" id="opt-meme-thr" min="0.30" max="0.95" step="0.05" value="0.65">
+          </div>
+          <div>
+            <label for="opt-meme-backend">Meme Backend</label>
+            <select id="opt-meme-backend">
+              <option value="auto">auto (CLIP)</option>
+              <option value="clip">clip</option>
+              <option value="heuristic">heuristic</option>
+            </select>
+          </div>
+          <div>
+            <label for="opt-meme-action">Meme Action</label>
+            <select id="opt-meme-action">
+              <option value="quarantine">quarantine (_quarantine/)</option>
+              <option value="report">report only</option>
+              <option value="skip">skip</option>
+            </select>
+          </div>
+        </div>
+        <div class="row" style="margin-top: 10px; gap: 14px;">
+          <label class="inline"><input type="checkbox" class="meme-cat" value="memes" checked> memes</label>
+          <label class="inline"><input type="checkbox" class="meme-cat" value="screenshots" checked> screenshots</label>
+          <label class="inline"><input type="checkbox" class="meme-cat" value="stickers" checked> stickers</label>
+          <label class="inline"><input type="checkbox" class="meme-cat" value="documents"> documents / QR</label>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="row">
+        <button class="btn" id="btn-dry-run">Dry-Run (Simulate)</button>
+        <button class="btn primary" id="btn-start">Start Sorting</button>
+        <button class="btn danger" id="btn-cancel" disabled>Cancel</button>
+        <span id="job-status-text" style="margin-left:auto; font-size:13px; color:var(--muted);">Idle</span>
+      </div>
+      <div class="progress-wrap">
+        <div class="progress-bar"><div class="progress-fill" id="progress-fill"></div></div>
+        <div class="progress-meta">
+          <span id="progress-stage">Ready</span>
+          <span id="progress-count">0 / 0</span>
+        </div>
+      </div>
+      <div class="kpis" id="summary-kpis" style="display:none;"></div>
+      <div class="row" id="summary-links" style="display:none; margin-top:12px;">
+        <button class="btn ok" id="btn-jump-q">Open Quarantine Review</button>
+        <button class="btn" id="btn-jump-s">Open Similar Review</button>
+      </div>
+      <div class="log-box" id="job-logs" style="display:none;"></div>
+    </div>
+  </section>
+
+  <!-- TAB 2: QUARANTINE REVIEW -->
+  <section id="tab-quarantine" class="tab-pane">
+    <div class="card">
+      <div class="row" style="justify-content: space-between; margin-bottom: 10px;">
+        <div class="row grow">
+          <input id="q-dest" class="grow" type="text" placeholder="Sorted folder path (e.g. D:\Sorted)">
+          <button class="btn" id="btn-q-browse">Browse</button>
+          <button class="btn primary" id="btn-q-refresh">Load / Refresh</button>
+        </div>
+        <select id="q-sort" style="width:210px;">
+          <option value="conf_asc">Lowest confidence first</option>
+          <option value="conf_desc">Highest confidence first</option>
+          <option value="name">Filename (A-Z)</option>
+        </select>
+      </div>
+      <div class="row" style="justify-content: space-between;">
+        <div class="pills" id="q-pills"></div>
+        <div class="row">
+          <button class="btn sm" id="btn-q-sel-all">Select All</button>
+          <button class="btn sm" id="btn-q-sel-none">Clear</button>
+          <button class="btn sm ok" id="btn-q-restore-sel" disabled>Restore Selected</button>
+          <button class="btn sm danger" id="btn-q-delete-sel" disabled>Delete Selected</button>
+        </div>
+      </div>
+    </div>
+    <div id="q-gallery" class="gallery"></div>
+  </section>
+
+  <!-- TAB 3: SIMILAR REVIEW -->
+  <section id="tab-similar" class="tab-pane">
+    <div class="card">
+      <div class="row" style="justify-content: space-between;">
+        <div class="row grow">
+          <input id="s-dest" class="grow" type="text" placeholder="Sorted folder path (e.g. D:\Sorted)">
+          <button class="btn" id="btn-s-browse">Browse</button>
+          <button class="btn primary" id="btn-s-refresh">Load / Refresh</button>
+        </div>
+        <button class="btn danger" id="btn-s-del-d0">Delete All dist = 0 Variants</button>
+      </div>
+      <div id="s-meta" style="margin-top:10px; font-size:13px; color:var(--muted);"></div>
+    </div>
+    <div id="s-groups"></div>
+  </section>
+</main>
+
+<div id="lightbox">
+  <img id="lb-img" alt="preview">
+  <div id="lb-caption"></div>
+  <div class="row">
+    <button class="btn" id="lb-prev">&larr; Prev</button>
+    <button class="btn ok" id="lb-restore" style="display:none;">Restore to Photos</button>
+    <button class="btn danger" id="lb-delete" style="display:none;">Delete</button>
+    <button class="btn" id="lb-next">Next &rarr;</button>
+    <button class="btn" id="lb-close">Close (Esc)</button>
+  </div>
+</div>
+
+<div id="toast"></div>
+
+<script>
+const CSRF_TOKEN = {{CSRF_TOKEN}};
+const INITIAL_DEST = {{INITIAL_DEST}};
+
+const state = {
+  sources: [],
+  pollTimer: null,
+  qItems: [],
+  qCounts: {},
+  qFilter: "all",
+  qSelected: new Set(),
+  sGroups: [],
+  lbList: [],
+  lbIndex: -1,
+};
+
+const $ = (id) => document.getElementById(id);
+
+function toast(msg) {
+  const el = $("toast");
+  el.textContent = msg;
+  el.classList.add("show");
+  clearTimeout(toast._t);
+  toast._t = setTimeout(() => el.classList.remove("show"), 3200);
+}
+
+function fmtBytes(n) {
+  if (!n) return "0 B";
+  const u = ["B", "KB", "MB", "GB"];
+  let i = 0;
+  let v = n;
+  while (v >= 1024 && i < u.length - 1) { v /= 1024; i++; }
+  return `${v.toFixed(i === 0 ? 0 : 1)} ${u[i]}`;
+}
+
+async function apiGet(url) {
+  const res = await fetch(url);
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  return data;
+}
+
+async function apiPost(url, body = {}) {
+  const res = await fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-PM-Token": CSRF_TOKEN },
+    body: JSON.stringify(body),
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  return data;
+}
+
+function setDest(val) {
+  $("dest-input").value = val;
+  $("q-dest").value = val;
+  $("s-dest").value = val;
+}
+
+function getDest() {
+  return $("dest-input").value.trim() || $("q-dest").value.trim() || $("s-dest").value.trim();
+}
+
+function thumbUrl(dest, path, size = 360) {
+  return `/api/thumb?dest=${encodeURIComponent(dest)}&path=${encodeURIComponent(path)}&size=${size}`;
+}
+
+// Tabs
+document.querySelectorAll("nav.tabs button").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    const tab = btn.dataset.tab;
+    document.querySelectorAll("nav.tabs button").forEach((b) => b.classList.toggle("active", b === btn));
+    document.querySelectorAll(".tab-pane").forEach((p) => p.classList.toggle("active", p.id === `tab-${tab}`));
+    if (tab === "quarantine" && getDest()) loadQuarantine();
+    if (tab === "similar" && getDest()) loadSimilar();
+  });
+});
+
+// Sync dest inputs
+["dest-input", "q-dest", "s-dest"].forEach((id) => {
+  $(id).addEventListener("change", (e) => setDest(e.target.value.trim()));
+});
+
+// Sliders
+$("opt-sim-thr").addEventListener("input", (e) => $("sim-thr-val").textContent = e.target.value);
+$("opt-meme-thr").addEventListener("input", (e) => $("meme-thr-val").textContent = Number(e.target.value).toFixed(2));
+
+// Sources management
+function renderSources() {
+  const ul = $("source-list");
+  ul.innerHTML = "";
+  state.sources.forEach((src, i) => {
+    const li = document.createElement("li");
+    const span = document.createElement("span");
+    span.textContent = src;
+    const btn = document.createElement("button");
+    btn.className = "btn sm danger";
+    btn.textContent = "Remove";
+    btn.onclick = () => { state.sources.splice(i, 1); renderSources(); };
+    li.append(span, btn);
+    ul.appendChild(li);
+  });
+}
+
+function addSource(p) {
+  const cleaned = p.trim();
+  if (!cleaned) return;
+  if (!state.sources.includes(cleaned)) state.sources.push(cleaned);
+  renderSources();
+}
+
+$("btn-add-source").onclick = () => { addSource($("manual-source").value); $("manual-source").value = ""; };
+$("manual-source").addEventListener("keydown", (e) => {
+  if (e.key === "Enter") { addSource($("manual-source").value); $("manual-source").value = ""; }
+});
+$("btn-pick-folder").onclick = async () => {
+  try {
+    const data = await apiPost("/api/pick-folder");
+    if (data.path) addSource(data.path);
+  } catch (e) { toast(e.message); }
+};
+$("btn-pick-file").onclick = async () => {
+  try {
+    const data = await apiPost("/api/pick-file");
+    if (data.paths && data.paths.length) {
+      data.paths.forEach(addSource);
+      toast(`Loaded ${data.paths.length} folder(s) from ${data.file}`);
+    }
+  } catch (e) { toast(e.message); }
+};
+["btn-pick-dest", "btn-q-browse", "btn-s-browse"].forEach((id) => {
+  $(id).onclick = async () => {
+    try {
+      const data = await apiPost("/api/pick-folder");
+      if (data.path) {
+        setDest(data.path);
+        if (id === "btn-q-browse") loadQuarantine();
+        if (id === "btn-s-browse") loadSimilar();
+      }
+    } catch (e) { toast(e.message); }
+  };
+});
+
+// Start / Dry-Run / Cancel
+async function startJob(dryRun) {
+  const cats = [...document.querySelectorAll(".meme-cat:checked")].map((c) => c.value);
+  const payload = {
+    sources: state.sources,
+    dest: $("dest-input").value.trim(),
+    mode: $("opt-mode").value,
+    structure: $("opt-structure").value,
+    duplicate_action: $("opt-dup-action").value,
+    collision_style: $("opt-collision").value,
+    date_fallback: $("opt-date-fallback").value,
+    dedup_backend: $("opt-dedup-backend").value,
+    remove_empty_dirs: $("opt-remove-empty").checked,
+    lowercase_ext: $("opt-lowercase-ext").checked,
+    quarantine_only: $("opt-quarantine-only").checked,
+    detect_similar: $("opt-detect-similar").checked,
+    similarity_threshold: Number($("opt-sim-thr").value),
+    similar_action: $("opt-sim-action").value,
+    similar_backend: $("opt-sim-backend").value,
+    quarantine_memes: $("opt-quarantine-memes").checked,
+    meme_threshold: Number($("opt-meme-thr").value),
+    meme_backend: $("opt-meme-backend").value,
+    meme_action: $("opt-meme-action").value,
+    meme_categories: cats,
+    dry_run: dryRun,
+    write_report: !dryRun,
+  };
+  try {
+    const res = await apiPost("/api/run", payload);
+    if (res.dest) setDest(res.dest);
+    $("btn-start").disabled = true;
+    $("btn-dry-run").disabled = true;
+    $("btn-cancel").disabled = false;
+    $("summary-kpis").style.display = "none";
+    $("summary-links").style.display = "none";
+    pollJob();
+  } catch (e) {
+    toast(e.message);
+  }
+}
+
+$("btn-dry-run").onclick = () => startJob(true);
+$("btn-start").onclick = () => startJob(false);
+$("btn-cancel").onclick = async () => {
+  try { await apiPost("/api/job/cancel"); toast("Cancellation requested..."); } catch (e) { toast(e.message); }
+};
+$("btn-jump-q").onclick = () => document.querySelector('nav.tabs button[data-tab="quarantine"]').click();
+$("btn-jump-s").onclick = () => document.querySelector('nav.tabs button[data-tab="similar"]').click();
+
+async function pollJob() {
+  clearTimeout(state.pollTimer);
+  try {
+    const st = await apiGet("/api/job/status");
+    const running = st.state === "running";
+    $("btn-start").disabled = running;
+    $("btn-dry-run").disabled = running;
+    $("btn-cancel").disabled = !running;
+    $("job-status-text").textContent = running ? `Running (${st.stage})` : st.state.toUpperCase();
+    $("progress-stage").textContent = st.message || st.stage;
+    const pct = st.total > 0 ? Math.min(100, Math.round((st.current / st.total) * 100)) : (st.state === "done" ? 100 : 0);
+    $("progress-fill").style.width = `${pct}%`;
+    $("progress-count").textContent = st.total > 0 ? `${st.current} / ${st.total} (${pct}%)` : "";
+
+    if (st.logs && st.logs.length) {
+      $("job-logs").style.display = "block";
+      $("job-logs").textContent = st.logs.join("\n");
+      $("job-logs").scrollTop = $("job-logs").scrollHeight;
+    }
+
+    if (st.summary) {
+      const c = st.summary.counts || {};
+      const kpis = [
+        ["Scanned", c.scanned_total],
+        [st.summary.dry_run ? "Planned" : "Transferred", c.transferred],
+        ["Duplicates", c.exact_duplicates],
+        ["Collisions", c.collisions_resolved],
+        ["Similar Groups", c.similar_groups],
+        ["Memes Flagged", c.memes_detected],
+        ["Empty Dirs", c.empty_dirs_removed],
+        ["Errors", c.errors],
+      ];
+      $("summary-kpis").innerHTML = kpis.map(([l, v]) => `<div class="kpi"><div class="val">${v ?? 0}</div><div class="lbl">${l}</div></div>`).join("");
+      $("summary-kpis").style.display = "grid";
+      $("summary-links").style.display = st.summary.dry_run ? "none" : "flex";
+    }
+
+    if (running) state.pollTimer = setTimeout(pollJob, 400);
+  } catch (e) {
+    toast(e.message);
+  }
+}
+
+// Quarantine review
+async function loadQuarantine() {
+  const dest = $("q-dest").value.trim() || getDest();
+  if (!dest) { toast("Please select a destination folder first."); return; }
+  setDest(dest);
+  try {
+    const data = await apiGet(`/api/review/quarantine?dest=${encodeURIComponent(dest)}&category=all`);
+    state.qItems = data.items || [];
+    state.qCounts = data.counts || {};
+    state.qSelected.clear();
+    renderQuarantine();
+  } catch (e) { toast(e.message); }
+}
+
+function getVisibleQuarantine() {
+  let list = state.qItems.filter((it) => state.qFilter === "all" || it.category === state.qFilter);
+  const mode = $("q-sort").value;
+  if (mode === "conf_asc") {
+    list.sort((a, b) => (a.confidence ?? 2) - (b.confidence ?? 2));
+  } else if (mode === "conf_desc") {
+    list.sort((a, b) => (b.confidence ?? -1) - (a.confidence ?? -1));
+  } else {
+    list.sort((a, b) => a.name.localeCompare(b.name));
+  }
+  return list;
+}
+
+function updateQButtons() {
+  const n = state.qSelected.size;
+  $("btn-q-restore-sel").disabled = n === 0;
+  $("btn-q-delete-sel").disabled = n === 0;
+  $("btn-q-restore-sel").textContent = n ? `Restore Selected (${n})` : "Restore Selected";
+  $("btn-q-delete-sel").textContent = n ? `Delete Selected (${n})` : "Delete Selected";
+}
+
+function renderQuarantine() {
+  const total = Object.values(state.qCounts).reduce((a, b) => a + b, 0);
+  const pills = $("q-pills");
+  pills.innerHTML = "";
+  const entries = [["all", total], ...Object.entries(state.qCounts)];
+  entries.forEach(([cat, cnt]) => {
+    const b = document.createElement("button");
+    b.className = "pill" + (state.qFilter === cat ? " active" : "");
+    b.textContent = `${cat === "all" ? "All" : cat} (${cnt})`;
+    b.onclick = () => { state.qFilter = cat; renderQuarantine(); };
+    pills.appendChild(b);
+  });
+
+  const dest = getDest();
+  const visible = getVisibleQuarantine();
+  const gal = $("q-gallery");
+  gal.innerHTML = "";
+  if (!visible.length) {
+    gal.innerHTML = `<div class="empty-state" style="grid-column:1/-1;">No quarantined images in this view.</div>`;
+    updateQButtons();
+    return;
+  }
+
+  visible.forEach((item, idx) => {
+    const card = document.createElement("div");
+    card.className = "q-card" + (state.qSelected.has(item.path) ? " selected" : "");
+    const confStr = item.confidence != null ? `${Math.round(item.confidence * 100)}%` : "n/a";
+    card.innerHTML = `
+      <div class="q-thumb">
+        <img loading="lazy" src="${thumbUrl(dest, item.path, 360)}" alt="">
+        <input type="checkbox" class="q-check" ${state.qSelected.has(item.path) ? "checked" : ""}>
+        <span class="q-cat">${item.category}</span>
+      </div>
+      <div class="q-body">
+        <div class="q-name"></div>
+        <div class="q-meta">Conf: ${confStr} &middot; ${fmtBytes(item.size)} ${item.reason ? `&middot; ${item.reason}` : ""}</div>
+        <div class="q-actions">
+          <button class="btn sm ok act-restore">Restore</button>
+          <button class="btn sm danger act-del">Delete</button>
+        </div>
+      </div>`;
+    card.querySelector(".q-name").textContent = item.name;
+    const chk = card.querySelector(".q-check");
+    chk.onclick = (e) => {
+      e.stopPropagation();
+      if (chk.checked) state.qSelected.add(item.path);
+      else state.qSelected.delete(item.path);
+      card.classList.toggle("selected", chk.checked);
+      updateQButtons();
+    };
+    card.querySelector(".q-thumb").onclick = () => {
+      openLightbox(
+        visible.map((v) => ({
+          url: thumbUrl(dest, v.path, 1200),
+          caption: `${v.name} [${v.category}] — ${v.confidence != null ? Math.round(v.confidence * 100) + "%" : "n/a"} ${v.reason || ""}`,
+          path: v.path,
+          canRestore: true,
+          canDelete: true,
+        })),
+        idx
+      );
+    };
+    card.querySelector(".act-restore").onclick = () => restorePaths([item.path], "quarantine");
+    card.querySelector(".act-del").onclick = () => deletePaths([item.path], "quarantine");
+    gal.appendChild(card);
+  });
+  updateQButtons();
+}
+
+$("btn-q-refresh").onclick = loadQuarantine;
+$("q-sort").onchange = renderQuarantine;
+$("btn-q-sel-all").onclick = () => {
+  getVisibleQuarantine().forEach((it) => state.qSelected.add(it.path));
+  renderQuarantine();
+};
+$("btn-q-sel-none").onclick = () => { state.qSelected.clear(); renderQuarantine(); };
+$("btn-q-restore-sel").onclick = () => restorePaths([...state.qSelected], "quarantine");
+$("btn-q-delete-sel").onclick = () => deletePaths([...state.qSelected], "quarantine");
+
+async function restorePaths(paths, fromTab) {
+  if (!paths.length) return;
+  try {
+    const res = await apiPost("/api/review/restore", {
+      dest: getDest(),
+      paths,
+      structure: $("opt-structure").value,
+    });
+    toast(`Restored ${res.restored.length} file(s)` + (res.errors.length ? ` (${res.errors.length} error(s))` : ""));
+    if (fromTab === "quarantine") loadQuarantine();
+    else loadSimilar();
+  } catch (e) { toast(e.message); }
+}
+
+async function deletePaths(paths, fromTab) {
+  if (!paths.length) return;
+  if (!confirm(`Permanently delete ${paths.length} file(s) from quarantine/similar?`)) return;
+  try {
+    const res = await apiPost("/api/review/delete", { dest: getDest(), paths });
+    toast(`Deleted ${res.deleted.length} file(s)` + (res.errors.length ? ` (${res.errors.length} error(s))` : ""));
+    if (fromTab === "quarantine") loadQuarantine();
+    else loadSimilar();
+  } catch (e) { toast(e.message); }
+}
+
+// Similar review
+async function loadSimilar() {
+  const dest = $("s-dest").value.trim() || getDest();
+  if (!dest) { toast("Please select a destination folder first."); return; }
+  setDest(dest);
+  try {
+    const data = await apiGet(`/api/review/similar?dest=${encodeURIComponent(dest)}`);
+    state.sGroups = data.groups || [];
+    $("s-meta").textContent = `${data.group_count} group(s), ${data.variant_count} variant(s) pending review.`;
+    renderSimilar();
+  } catch (e) { toast(e.message); }
+}
+
+function renderSimilar() {
+  const dest = getDest();
+  const wrap = $("s-groups");
+  wrap.innerHTML = "";
+  if (!state.sGroups.length) {
+    wrap.innerHTML = `<div class="empty-state">No similar-image groups pending review.</div>`;
+    return;
+  }
+
+  state.sGroups.forEach((grp) => {
+    const box = document.createElement("div");
+    box.className = "sim-group";
+    const dCls = grp.max_distance >= 5 ? "high" : (grp.max_distance >= 1 ? "warn" : "");
+    box.innerHTML = `
+      <div class="sim-header">
+        <strong>Group #${grp.group_id}</strong>
+        <span class="dist-badge ${dCls}">max distance: ${grp.max_distance}</span>
+      </div>
+      <div class="sim-grid"></div>`;
+    const grid = box.querySelector(".sim-grid");
+
+    // Keeper tile
+    const k = grp.keeper;
+    const kt = document.createElement("div");
+    kt.className = "sim-tile keeper";
+    kt.innerHTML = `
+      <div class="sim-img-wrap">${k.exists ? `<img loading="lazy" src="${thumbUrl(dest, k.path, 480)}" alt="">` : `<div class="empty-state">Keeper not found</div>`}</div>
+      <div class="sim-info">
+        <div><span class="dist-badge">KEEPER</span> <strong></strong></div>
+        <div class="q-meta">${k.width || "?"}x${k.height || "?"} &middot; ${fmtBytes(k.size)}</div>
+      </div>`;
+    kt.querySelector("strong").textContent = k.name;
+    if (k.exists) {
+      kt.querySelector(".sim-img-wrap").onclick = () => openLightbox([{
+        url: thumbUrl(dest, k.path, 1200),
+        caption: `KEEPER: ${k.name} (${k.width || "?"}x${k.height || "?"})`,
+        path: k.path,
+        canRestore: false,
+        canDelete: false,
+      }], 0);
+    }
+    grid.appendChild(kt);
+
+    // Variant tiles
+    grp.variants.forEach((v) => {
+      const vt = document.createElement("div");
+      vt.className = "sim-tile";
+      const vc = v.distance >= 5 ? "high" : (v.distance >= 1 ? "warn" : "");
+      vt.innerHTML = `
+        <div class="sim-img-wrap"><img loading="lazy" src="${thumbUrl(dest, v.path, 480)}" alt=""></div>
+        <div class="sim-info">
+          <div><span class="dist-badge ${vc}">d=${v.distance}</span> <strong></strong></div>
+          <div class="q-meta">${v.width || "?"}x${v.height || "?"} &middot; ${fmtBytes(v.size)}</div>
+          <div class="q-actions">
+            <button class="btn sm ok act-keep">Keep Both (Restore)</button>
+            <button class="btn sm danger act-del">Delete</button>
+          </div>
+        </div>`;
+      vt.querySelector("strong").textContent = v.name;
+      vt.querySelector(".sim-img-wrap").onclick = () => openLightbox([{
+        url: thumbUrl(dest, v.path, 1200),
+        caption: `VARIANT (d=${v.distance}): ${v.name} (${v.width || "?"}x${v.height || "?"})`,
+        path: v.path,
+        canRestore: true,
+        canDelete: true,
+      }], 0);
+      vt.querySelector(".act-keep").onclick = () => restorePaths([v.path], "similar");
+      vt.querySelector(".act-del").onclick = () => deletePaths([v.path], "similar");
+      grid.appendChild(vt);
+    });
+
+    wrap.appendChild(box);
+  });
+}
+
+$("btn-s-refresh").onclick = loadSimilar;
+$("btn-s-del-d0").onclick = () => {
+  const paths = [];
+  state.sGroups.forEach((g) => g.variants.forEach((v) => { if (v.distance === 0) paths.push(v.path); }));
+  if (!paths.length) { toast("No distance=0 variants found."); return; }
+  deletePaths(paths, "similar");
+};
+
+// Lightbox
+function openLightbox(list, index) {
+  state.lbList = list;
+  state.lbIndex = index;
+  renderLightbox();
+  $("lightbox").classList.add("open");
+}
+
+function renderLightbox() {
+  const item = state.lbList[state.lbIndex];
+  if (!item) return;
+  $("lb-img").src = item.url;
+  $("lb-caption").textContent = item.caption;
+  $("lb-prev").style.display = state.lbList.length > 1 ? "" : "none";
+  $("lb-next").style.display = state.lbList.length > 1 ? "" : "none";
+  $("lb-restore").style.display = item.canRestore ? "" : "none";
+  $("lb-delete").style.display = item.canDelete ? "" : "none";
+}
+
+function closeLightbox() { $("lightbox").classList.remove("open"); }
+$("lb-close").onclick = closeLightbox;
+$("lb-prev").onclick = () => { state.lbIndex = (state.lbIndex - 1 + state.lbList.length) % state.lbList.length; renderLightbox(); };
+$("lb-next").onclick = () => { state.lbIndex = (state.lbIndex + 1) % state.lbList.length; renderLightbox(); };
+$("lb-restore").onclick = async () => {
+  const item = state.lbList[state.lbIndex];
+  if (!item) return;
+  closeLightbox();
+  await restorePaths([item.path], document.querySelector("#tab-similar.active") ? "similar" : "quarantine");
+};
+$("lb-delete").onclick = async () => {
+  const item = state.lbList[state.lbIndex];
+  if (!item) return;
+  closeLightbox();
+  await deletePaths([item.path], document.querySelector("#tab-similar.active") ? "similar" : "quarantine");
+};
+document.addEventListener("keydown", (e) => {
+  if (!$("lightbox").classList.contains("open")) return;
+  if (e.key === "Escape") closeLightbox();
+  if (e.key === "ArrowLeft" && state.lbList.length > 1) $("lb-prev").click();
+  if (e.key === "ArrowRight" && state.lbList.length > 1) $("lb-next").click();
+});
+
+// Init
+(async function init() {
+  if (INITIAL_DEST) setDest(INITIAL_DEST);
+  try {
+    const env = await apiGet("/api/env");
+    $("app-ver").textContent = `v${env.version}`;
+    const badges = $("env-badges");
+    const names = { exiftool: "ExifTool", czkawka: "Czkawka", ffprobe: "ffprobe", open_clip: "OpenCLIP" };
+    Object.entries(names).forEach(([k, label]) => {
+      const sp = document.createElement("span");
+      sp.className = "badge" + (env.tools[k] ? " on" : "");
+      sp.textContent = `${label}: ${env.tools[k] ? "OK" : "missing"}`;
+      badges.appendChild(sp);
+    });
+  } catch (e) { toast(e.message); }
+  pollJob();
+})();
+</script>
+</body>
+</html>
