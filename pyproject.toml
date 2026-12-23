@@ -7,6 +7,7 @@ name = "photomanager"
 version = "0.1.0"
 description = "CLI-Tool zum rekursiven Einlesen, Deduplizieren und sicheren Sortieren von Bildern und Videos mit Kollisionsschutz und optionaler Ähnlichkeitserkennung."
 readme = "README.md"
+license = { text = "MIT" }
 requires-python = ">=3.10"
 dependencies = [
     "Pillow>=10.0",
